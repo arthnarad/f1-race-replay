@@ -1038,12 +1038,8 @@ with tab_replay:
                     "Each car follows its own fastest completed lap. The markers are synchronised by normalised lap progress, "
                     "not by a shared race clock. Official race positions above are taken from the session-result feed."
                 )
-            elif successful_drivers == []:
+            else:
                 st.warning("No usable location samples were returned for the selected drivers.")
-        elif not selected_replay_drivers:
-            st.info("Select at least one driver to build the replay.")
-        else:
-            st.warning("The replay could not be built. Check the driver-specific messages above.")
         if getattr(session, "circuit_image", None):
             st.image(
                 session.circuit_image,
