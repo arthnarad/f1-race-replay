@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import math
 import os
-from functools import lru_cache
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -93,9 +94,31 @@ def get_schedule(year: int) -> pd.DataFrame:
 OPENF1_BASE_URL = "https://api.openf1.org/v1"
 
 
+class _OpenF1RequestPacer:
+    """Space outbound requests to stay below OpenF1's 3 requests/second limit."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._next_request_at = 0.0
+
+    def wait(self):
+        with self._lock:
+            now = time.monotonic()
+            delay = max(0.0, self._next_request_at - now)
+            self._next_request_at = max(now, self._next_request_at) + 0.36
+        if delay:
+            time.sleep(delay)
+
+
+@st.cache_resource
+def get_openf1_request_pacer():
+    return _OpenF1RequestPacer()
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def openf1_get(endpoint: str, params: tuple) -> pd.DataFrame:
     """Fetch and cache one historical OpenF1 endpoint response."""
+    get_openf1_request_pacer().wait()
     response = requests.get(
         f"{OPENF1_BASE_URL}/{endpoint}",
         params=dict(params),
@@ -201,8 +224,9 @@ def load_openf1_session(year: int, event_name: str, session_name: str):
             tyre_age = pd.to_numeric(stint.get("tyre_age_at_start", 0), errors="coerce")
             if pd.isna(tyre_age):
                 tyre_age = 0
+            # One-based lap age: the first lap on a new set is tyre lap 1.
             laps.loc[mask, "TyreLife"] = tyre_age + (
-                laps.loc[mask, "LapNumber"] - int(first_lap)
+                laps.loc[mask, "LapNumber"] - int(first_lap) + 1
             )
             laps.loc[mask, "FreshTyre"] = bool(tyre_age == 0)
 
@@ -215,11 +239,13 @@ def load_openf1_session(year: int, event_name: str, session_name: str):
         results["Abbreviation"] = results["DriverNumber"].map(driver_code)
         results["FullName"] = results["DriverNumber"].map(driver_names)
         results["TeamName"] = results["DriverNumber"].map(driver_team)
+        status_flags = [
+            results.get("dnf", pd.Series(False, index=results.index)).fillna(False).astype(bool),
+            results.get("dns", pd.Series(False, index=results.index)).fillna(False).astype(bool),
+            results.get("dsq", pd.Series(False, index=results.index)).fillna(False).astype(bool),
+        ]
         results["Status"] = np.select(
-            [results.get("dnf", False).astype(bool), results.get("dns", False).astype(bool),
-             results.get("dsq", False).astype(bool)],
-            ["DNF", "DNS", "DSQ"],
-            default="Classified",
+            status_flags, ["DNF", "DNS", "DSQ"], default="Classified"
         )
         results = results.sort_values("Position")
 
@@ -498,7 +524,8 @@ except Exception as exc:
 
 laps = clean_laps(session_laps)
 if laps.empty:
-    st.error("FastF1 did not return lap-timing data for this session. The session object exists, but its lap data was not loaded.")
+    provider_name = getattr(session, "provider", "FastF1")
+    st.error(f"{provider_name} did not return lap-timing data for this session. The session metadata exists, but lap records were not available.")
     try:
         partial_results = session.results.copy()
     except Exception:
@@ -684,7 +711,7 @@ with tab_telemetry:
 
 with tab_tyre:
     st.markdown("### Tyre stint and compound analysis")
-    if "Compound" in laps and "Stint" in laps:
+    if "Compound" in laps and "Stint" in laps and laps["Compound"].notna().any():
         tyre = laps.dropna(subset=["Compound"]).copy()
         tyre_summary = tyre.groupby(["Driver","Stint","Compound"],dropna=False).agg(
             StartLap=("LapNumber","min"),EndLap=("LapNumber","max"),
