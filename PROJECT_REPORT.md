@@ -14,7 +14,7 @@ To develop a web application for exploring Formula 1 session performance and dem
 
 ## 4. Objectives
 
-1. Retrieve historical session, lap, weather and telemetry data using FastF1.
+1. Retrieve historical session, lap, weather and telemetry data through OpenF1 (2023 onwards) and FastF1 (earlier sessions).
 2. Present session classification, lap-time progression and sector comparisons.
 3. Compare selected drivers using speed, throttle and brake traces.
 4. Visualise a track path and provide a scrub-able comparative fastest-lap view.
@@ -27,7 +27,7 @@ To develop a web application for exploring Formula 1 session performance and dem
 | Component | Technology | Purpose |
 |---|---|---|
 | Programming language | Python 3.11 | Application logic and calculations |
-| Data source/API | FastF1 | Historical F1 session data |
+| Data source/API | OpenF1 and FastF1 | OpenF1 historical data from 2023 onwards; FastF1 for earlier sessions |
 | Data processing | Pandas, NumPy | Cleaning, filtering and numerical operations |
 | Web interface | Streamlit | Interactive browser application |
 | Visualisation | Plotly | Interactive charts and track plots |
@@ -36,8 +36,8 @@ To develop a web application for exploring Formula 1 session performance and dem
 
 ## 6. System architecture
 
-1. **Data retrieval:** The selected season, event and session are passed to FastF1.
-2. **Data loading:** Lap timing is loaded first alongside telemetry where available. If telemetry retrieval fails, the application attempts a timing-only load.
+1. **Data retrieval:** The selected season, event and session are routed to OpenF1 for seasons from 2023 onwards, and to FastF1 for earlier seasons.
+2. **Data loading:** For OpenF1, session and driver identifiers are used to retrieve lap timing, sector times, results, stints, weather and telemetry. For pre-2023 FastF1 requests, archive access may require F1 TV authentication. Missing lap data is checked before downstream analysis.
 3. **Processing:** Pandas filters driver laps and calculates lap/sector metrics. NumPy is used for numerical operations.
 4. **Engineering calculation:** Speed is converted from km/h to m/s. Longitudinal acceleration is estimated using a finite difference.
 5. **Visualisation:** Plotly renders timing, telemetry, tyre, track and engineering plots.
@@ -86,9 +86,10 @@ Lap records are grouped by driver, stint and compound. The application reports s
 
 ## 9. Limitations
 
-- Historical data availability depends on FastF1 and its upstream providers.
-- Some telemetry may be unavailable or require additional provider authentication.
+- OpenF1 is an independent, unofficial API. Its free historical coverage begins in 2023 and is subject to documented request limits.
+- FastF1 access to pre-2023 archive data requires an active F1 TV Access, Pro or Premium subscription.
 - Data availability and fields vary by season and session.
+- OpenF1 track-location samples are approximate and sampled at about 3.7 Hz; they do not provide precise GPS or lateral-position information.
 - The comparative lap replay uses separate fastest laps and normalised distance; it does not reconstruct simultaneous race positions or race-control events.
 - Derived acceleration is sensitive to sampling and measurement noise.
 - Tyre comparisons are descriptive and do not establish causation.
@@ -105,8 +106,9 @@ Lap records are grouped by driver, stint and compound. The application reports s
 
 ## 11. References
 
+- [OpenF1 API documentation](https://openf1.org/docs/)
 - [FastF1 documentation](https://docs.fastf1.dev/)
-- [FastF1 event and session reference](https://docs.fastf1.dev/api_reference/events.html)
+- [FastF1 account authentication](https://docs.fastf1.dev/api_reference/accounts_auth.html)
 - [Streamlit Community Cloud documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud)
 - [Original F1 Race Replay repository](https://github.com/IAmTomShaw/f1-race-replay)
 
