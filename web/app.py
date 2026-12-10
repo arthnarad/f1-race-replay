@@ -4,6 +4,9 @@ import math
 import os
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
+
+import requests
 
 import fastf1
 import numpy as np
@@ -87,27 +90,255 @@ def get_schedule(year: int) -> pd.DataFrame:
     schedule = fastf1.get_event_schedule(year, include_testing=False)
     return schedule.copy()
 
+OPENF1_BASE_URL = "https://api.openf1.org/v1"
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def openf1_get(endpoint: str, params: tuple) -> pd.DataFrame:
+    """Fetch and cache one historical OpenF1 endpoint response."""
+    response = requests.get(
+        f"{OPENF1_BASE_URL}/{endpoint}",
+        params=dict(params),
+        headers={"User-Agent": "F1-RaceLab/1.0 (educational project)"},
+        timeout=45,
+    )
+    if response.status_code == 429:
+        raise RuntimeError("OpenF1 rate limit reached. Wait briefly and retry.")
+    response.raise_for_status()
+    payload = response.json()
+    return pd.DataFrame(payload if isinstance(payload, list) else [])
+
+
+def _normalise_name(value: object) -> str:
+    return "".join(ch.lower() for ch in str(value) if ch.isalnum())
+
+
 @st.cache_resource(ttl=3600, show_spinner=False)
-def load_session_data(year: int, round_no: int, session_code: str):
+def load_openf1_session(year: int, event_name: str, session_name: str):
+    """Create a small FastF1-like session object from OpenF1 historical data."""
+    meetings = openf1_get("meetings", (("year", year),))
+    if meetings.empty:
+        raise RuntimeError(f"OpenF1 has no meeting index for season {year}.")
+
+    wanted_event = _normalise_name(event_name)
+    matches = meetings[meetings["meeting_name"].map(_normalise_name) == wanted_event]
+    if matches.empty:
+        # Event names can differ slightly between schedule providers.
+        matches = meetings[
+            meetings["circuit_short_name"].map(_normalise_name)
+            == _normalise_name(event_name.replace(" Grand Prix", ""))
+        ]
+    if matches.empty:
+        available = ", ".join(meetings["meeting_name"].astype(str).tolist())
+        raise RuntimeError(f"Could not match '{event_name}' in OpenF1. Events returned: {available}")
+
+    meeting = matches.iloc[0]
+    meeting_key = int(meeting["meeting_key"])
+    sessions = openf1_get("sessions", (("meeting_key", meeting_key),))
+    if sessions.empty:
+        raise RuntimeError(f"OpenF1 has no sessions listed for {event_name}.")
+
+    wanted_session = _normalise_name(session_name)
+    selected = sessions[sessions["session_name"].map(_normalise_name) == wanted_session]
+    if selected.empty:
+        available = ", ".join(sessions["session_name"].astype(str).tolist())
+        raise RuntimeError(f"Session '{session_name}' was not found. Available sessions: {available}")
+
+    session_meta = selected.iloc[0].to_dict()
+    session_key = int(session_meta["session_key"])
+
+    raw_laps = openf1_get("laps", (("session_key", session_key),))
+    drivers = openf1_get("drivers", (("session_key", session_key),))
+    raw_results = openf1_get("session_result", (("session_key", session_key),))
+    stints = openf1_get("stints", (("session_key", session_key),))
+    raw_weather = openf1_get("weather", (("session_key", session_key),))
+
+    if raw_laps.empty:
+        raise RuntimeError(
+            f"OpenF1 returned no lap records for {event_name} — {session_name}. "
+            "The session may not have published historical data yet."
+        )
+
+    drivers = drivers.copy()
+    drivers["driver_number"] = pd.to_numeric(drivers["driver_number"], errors="coerce")
+    if "name_acronym" not in drivers:
+        drivers["name_acronym"] = drivers["driver_number"].astype("Int64").astype(str)
+    driver_code = drivers.set_index("driver_number")["name_acronym"].to_dict()
+    driver_team = drivers.set_index("driver_number")["team_name"].to_dict()
+    driver_names = drivers.set_index("driver_number")["full_name"].to_dict()
+
+    laps = raw_laps.copy()
+    laps["DriverNumber"] = pd.to_numeric(laps["driver_number"], errors="coerce")
+    laps["Driver"] = laps["DriverNumber"].map(driver_code)
+    laps["Team"] = laps["DriverNumber"].map(driver_team)
+    laps["LapNumber"] = pd.to_numeric(laps["lap_number"], errors="coerce")
+    laps["LapTime"] = pd.to_timedelta(pd.to_numeric(laps["lap_duration"], errors="coerce"), unit="s")
+    for source, target in [
+        ("duration_sector_1", "Sector1Time"),
+        ("duration_sector_2", "Sector2Time"),
+        ("duration_sector_3", "Sector3Time"),
+    ]:
+        laps[target] = pd.to_timedelta(pd.to_numeric(laps[source], errors="coerce"), unit="s")
+    laps["DateStart"] = pd.to_datetime(laps.get("date_start"), utc=True, errors="coerce")
+    laps["Compound"] = pd.NA
+    laps["Stint"] = np.nan
+    laps["TyreLife"] = np.nan
+    laps["FreshTyre"] = pd.NA
+
+    if not stints.empty:
+        for _, stint in stints.iterrows():
+            number = pd.to_numeric(stint.get("driver_number"), errors="coerce")
+            first_lap = pd.to_numeric(stint.get("lap_start"), errors="coerce")
+            last_lap = pd.to_numeric(stint.get("lap_end"), errors="coerce")
+            if pd.isna(number) or pd.isna(first_lap) or pd.isna(last_lap):
+                continue
+            mask = (
+                (laps["DriverNumber"] == int(number))
+                & laps["LapNumber"].between(int(first_lap), int(last_lap))
+            )
+            laps.loc[mask, "Compound"] = stint.get("compound")
+            laps.loc[mask, "Stint"] = stint.get("stint_number")
+            tyre_age = pd.to_numeric(stint.get("tyre_age_at_start", 0), errors="coerce")
+            if pd.isna(tyre_age):
+                tyre_age = 0
+            laps.loc[mask, "TyreLife"] = tyre_age + (
+                laps.loc[mask, "LapNumber"] - int(first_lap)
+            )
+            laps.loc[mask, "FreshTyre"] = bool(tyre_age == 0)
+
+    laps = laps.sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
+
+    results = raw_results.copy()
+    if not results.empty:
+        results["DriverNumber"] = pd.to_numeric(results["driver_number"], errors="coerce")
+        results["Position"] = pd.to_numeric(results["position"], errors="coerce")
+        results["Abbreviation"] = results["DriverNumber"].map(driver_code)
+        results["FullName"] = results["DriverNumber"].map(driver_names)
+        results["TeamName"] = results["DriverNumber"].map(driver_team)
+        results["Status"] = np.select(
+            [results.get("dnf", False).astype(bool), results.get("dns", False).astype(bool),
+             results.get("dsq", False).astype(bool)],
+            ["DNF", "DNS", "DSQ"],
+            default="Classified",
+        )
+        results = results.sort_values("Position")
+
+    weather = raw_weather.rename(columns={
+        "air_temperature": "AirTemp",
+        "track_temperature": "TrackTemp",
+        "humidity": "Humidity",
+        "pressure": "Pressure",
+        "rainfall": "Rainfall",
+        "wind_speed": "WindSpeed",
+        "wind_direction": "WindDirection",
+    })
+
+    start_value = session_meta.get("date_start")
+    session_object = SimpleNamespace(
+        event={
+            "EventName": str(meeting.get("meeting_name", event_name)),
+            "EventDate": pd.to_datetime(start_value, utc=True, errors="coerce"),
+        },
+        laps=laps,
+        results=results,
+        weather_data=weather,
+        driver_numbers={code: int(number) for number, code in driver_code.items() if pd.notna(number)},
+        session_key=session_key,
+        meeting_key=meeting_key,
+        provider="OpenF1",
+        _racelab_provider="OpenF1",
+        _racelab_telemetry_available=True,
+    )
+    return session_object, laps, True
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def openf1_lap_telemetry(
+    session_key: int, driver_number: int, date_start: str, lap_duration: float
+) -> pd.DataFrame:
+    """Retrieve car and position samples around one lap and align by timestamp."""
+    start = pd.to_datetime(date_start, utc=True, errors="coerce")
+    if pd.isna(start) or pd.isna(lap_duration):
+        return pd.DataFrame()
+
+    lower = (start - pd.Timedelta(seconds=2)).isoformat()
+    upper = (start + pd.Timedelta(seconds=float(lap_duration) + 2)).isoformat()
+    common = (
+        ("session_key", session_key),
+        ("driver_number", driver_number),
+        ("date>=", lower),
+        ("date<", upper),
+    )
+    car = openf1_get("car_data", common)
+    location = openf1_get("location", common)
+    if car.empty:
+        return pd.DataFrame()
+
+    car["date"] = pd.to_datetime(car["date"], utc=True, errors="coerce")
+    car = car.dropna(subset=["date"]).sort_values("date")
+    if not location.empty:
+        location["date"] = pd.to_datetime(location["date"], utc=True, errors="coerce")
+        location = location.dropna(subset=["date"]).sort_values("date")
+        telemetry = pd.merge_asof(
+            location,
+            car,
+            on="date",
+            direction="nearest",
+            tolerance=pd.Timedelta(milliseconds=600),
+            suffixes=("_location", ""),
+        )
+    else:
+        telemetry = car.copy()
+
+    telemetry = telemetry.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
+    telemetry = telemetry.rename(columns={
+        "speed": "Speed",
+        "throttle": "Throttle",
+        "brake": "Brake",
+        "n_gear": "nGear",
+        "rpm": "RPM",
+        "x": "X",
+        "y": "Y",
+    })
+    telemetry["Time"] = telemetry["date"] - start
+    if {"X", "Y"}.issubset(telemetry.columns):
+        dx = pd.to_numeric(telemetry["X"], errors="coerce").diff()
+        dy = pd.to_numeric(telemetry["Y"], errors="coerce").diff()
+        telemetry["Distance"] = np.hypot(dx, dy).fillna(0).cumsum()
+    elif "Speed" in telemetry:
+        dt = telemetry["Time"].dt.total_seconds().diff().fillna(0).clip(lower=0)
+        telemetry["Distance"] = (
+            pd.to_numeric(telemetry["Speed"], errors="coerce").fillna(0) / 3.6 * dt
+        ).cumsum()
+    return telemetry
+
+
+@st.cache_resource(ttl=3600, show_spinner=False)
+def load_session_data(
+    year: int, round_no: int, session_code: str, event_name: str, session_name: str
+):
+    # OpenF1 provides free, unauthenticated historical data from 2023 onwards.
+    if year >= 2023:
+        return load_openf1_session(year, event_name, session_name)
+
+    # Before 2023, use FastF1. The official archive now requires F1TV authentication.
     session = fastf1.get_session(year, round_no, session_code)
     telemetry_available = True
     try:
         session.load(telemetry=True, laps=True, weather=True, messages=False)
     except Exception:
-        # Retry timing-only loading if telemetry is the part that failed.
         session = fastf1.get_session(year, round_no, session_code)
         telemetry_available = False
         session.load(telemetry=False, laps=True, weather=True, messages=False)
 
-    # FastF1 may log upstream HTTP/authentication failures and return a Session
-    # without raising from load(). Verify that lap timing was actually populated.
     try:
         laps = session.laps
     except fastf1.exceptions.DataNotLoadedError:
         laps = pd.DataFrame()
-
     if laps is None:
         laps = pd.DataFrame()
+    session._racelab_provider = "FastF1"
+    session._racelab_telemetry_available = telemetry_available
     return session, laps, telemetry_available
 
 def fmt_time(value):
