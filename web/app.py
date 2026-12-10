@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,6 +13,27 @@ import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(page_title="F1 RaceLab | Race Analytics", page_icon="🏎️", layout="wide")
+
+def configure_f1_auth() -> bool:
+    """Load F1TV credentials from Streamlit Secrets or the process environment."""
+    try:
+        username = st.secrets.get("F1_USERNAME", os.environ.get("F1_USERNAME"))
+        password = st.secrets.get("F1_PASSWORD", os.environ.get("F1_PASSWORD"))
+    except Exception:
+        username = os.environ.get("F1_USERNAME")
+        password = os.environ.get("F1_PASSWORD")
+
+    if username and password:
+        # FastF1 reads these variables when its authentication flow is invoked.
+        os.environ["F1_USERNAME"] = str(username)
+        os.environ["F1_PASSWORD"] = str(password)
+        fastf1.set_auth_method("password")
+        return True
+
+    return False
+
+
+F1_AUTH_CONFIGURED = configure_f1_auth()
 
 # FastF1's on-disk cache reduces repeated provider downloads across app reruns.
 FASTF1_CACHE_DIR = Path(".fastf1-cache")
@@ -68,15 +90,25 @@ def get_schedule(year: int) -> pd.DataFrame:
 @st.cache_resource(ttl=3600, show_spinner=False)
 def load_session_data(year: int, round_no: int, session_code: str):
     session = fastf1.get_session(year, round_no, session_code)
+    telemetry_available = True
     try:
         session.load(telemetry=True, laps=True, weather=True, messages=False)
-        session._racelab_telemetry_available = True
     except Exception:
-        # Keep timing/classification usable when a provider does not expose telemetry.
+        # Retry timing-only loading if telemetry is the part that failed.
         session = fastf1.get_session(year, round_no, session_code)
+        telemetry_available = False
         session.load(telemetry=False, laps=True, weather=True, messages=False)
-        session._racelab_telemetry_available = False
-    return session
+
+    # FastF1 may log upstream HTTP/authentication failures and return a Session
+    # without raising from load(). Verify that lap timing was actually populated.
+    try:
+        laps = session.laps
+    except fastf1.exceptions.DataNotLoadedError:
+        laps = pd.DataFrame()
+
+    if laps is None:
+        laps = pd.DataFrame()
+    return session, laps, telemetry_available
 
 def fmt_time(value):
     if pd.isna(value):
@@ -184,17 +216,39 @@ if session_key != (int(year), int(round_no), session_code):
 
 try:
     with st.spinner("Loading Formula 1 session data. First-time downloads can take several minutes..."):
-        session = load_session_data(*session_key)
+        session, session_laps, telemetry_available = load_session_data(*session_key)
 except Exception as exc:
-    st.error("The session could not be loaded. Some telemetry is restricted by the F1TV authentication requirements or unavailable for this event.")
-    st.code(str(exc))
-    st.markdown("[FastF1 documentation](https://docs.fastf1.dev/) · [Original project](https://github.com/IAmTomShaw/f1-race-replay)")
+    st.error("FastF1 could not complete the session request.")
+    st.caption(f"Technical detail: {type(exc).__name__}: {exc}")
+    st.markdown("[FastF1 authentication guide](https://docs.fastf1.dev/api_reference/accounts_auth.html) · [FastF1 documentation](https://docs.fastf1.dev/)")
     st.stop()
 
-laps = clean_laps(session.laps)
+laps = clean_laps(session_laps)
 if laps.empty:
-    st.warning("No lap timing data is available for this session.")
+    st.error("FastF1 did not return lap-timing data for this session. The session object exists, but its lap data was not loaded.")
+    try:
+        partial_results = session.results.copy()
+    except Exception:
+        partial_results = pd.DataFrame()
+
+    if not partial_results.empty:
+        st.markdown("### Available classification data")
+        result_columns = [c for c in ["Position", "Abbreviation", "FullName", "TeamName", "Points", "Status"] if c in partial_results]
+        st.dataframe(partial_results[result_columns], hide_index=True, use_container_width=True)
+
+    if not F1_AUTH_CONFIGURED:
+        st.warning("F1's historical timing archive now requires an active F1 TV Access, Pro or Premium subscription. No F1 TV credentials are configured for this deployment.")
+        with st.expander("Configure F1 TV access for a private deployment"):
+            st.markdown("In Streamlit Community Cloud, open **App settings → Secrets** and add your own F1 account credentials:")
+            st.code('F1_USERNAME = "your-f1-account-email"\nF1_PASSWORD = "your-f1-account-password"', language="toml")
+            st.markdown("Then restart the app. Do not put these credentials in GitHub, source code, screenshots or chat. Use a private app and only grant access to people you trust; visitors to a public app could consume data through your authenticated session.")
+    else:
+        st.warning("F1 TV credentials are configured, but FastF1 still returned no lap data. Check the Streamlit app logs for F1 authentication errors and confirm the account has an active F1 TV subscription.")
+    st.caption(f"FastF1 version: {getattr(fastf1, '__version__', 'unknown')} · [Authentication documentation](https://docs.fastf1.dev/api_reference/accounts_auth.html)")
     st.stop()
+
+if not telemetry_available:
+    st.warning("Lap timing loaded, but telemetry did not. Timing and classification remain available; telemetry-dependent tabs may be limited.")
 
 results = session.results.copy() if session.results is not None else pd.DataFrame()
 drivers = sorted(laps["Driver"].dropna().astype(str).unique().tolist())
@@ -208,7 +262,11 @@ date_text = pd.Timestamp(event_date).strftime("%d %B %Y") if pd.notna(event_date
 fastest_lap = laps["LapTime"].min()
 fastest_driver = laps.loc[laps["LapTime"].idxmin(), "Driver"]
 total_laps = int(laps["LapNumber"].max()) if laps["LapNumber"].notna().any() else 0
-weather = session.weather_data.copy() if hasattr(session, "weather_data") and session.weather_data is not None else pd.DataFrame()
+try:
+    weather_data = session.weather_data
+    weather = weather_data.copy() if weather_data is not None else pd.DataFrame()
+except fastf1.exceptions.DataNotLoadedError:
+    weather = pd.DataFrame()
 avg_temp = f"{weather['AirTemp'].mean():.1f}°C" if not weather.empty and "AirTemp" in weather else "—"
 
 m1,m2,m3,m4 = st.columns(4)
