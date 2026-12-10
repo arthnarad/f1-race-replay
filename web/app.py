@@ -583,7 +583,7 @@ with tab_replay:
     st.markdown("### Comparative lap-progress replay")
     st.caption("Each marker follows the selected driver's fastest available lap. The slider synchronizes by percentage of lap distance, not by race clock; this is a lap comparison view rather than a full-field race simulation.")
     replay_drivers = st.multiselect(
-        "Drivers in replay", drivers, default=drivers[:min(4, len(drivers))], key="replay_drivers"
+        "Drivers in replay", drivers, default=drivers[:min(4, len(drivers))], max_selections=5, key="replay_drivers"
     )
     replay_progress = st.slider("Lap distance progress", 0, 100, 0, 1, key="replay_progress")
     replay_fig = go.Figure()
