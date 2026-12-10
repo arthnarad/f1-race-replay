@@ -174,8 +174,16 @@ def _normalise_name(value: object) -> str:
 
 
 @st.cache_resource(ttl=3600, show_spinner=False)
-def load_openf1_session(year: int, event_name: str, session_name: str):
+def load_openf1_session(
+    year: int,
+    event_name: str,
+    session_name: str,
+    cache_schema: str = "driver-metadata-v2",
+):
     """Create a small FastF1-like session object from OpenF1 historical data."""
+    # cache_schema is part of Streamlit's cache key. Increment it whenever
+    # the session wrapper shape changes, so deployments cannot reuse old objects.
+    _ = cache_schema
     meetings = openf1_get("meetings", (("year", year),))
     if meetings.empty:
         raise RuntimeError(f"OpenF1 has no meeting index for season {year}.")
@@ -382,7 +390,9 @@ def load_session_data(
 ):
     # OpenF1 provides free, unauthenticated historical data from 2023 onwards.
     if year >= 2023:
-        return load_openf1_session(year, event_name, session_name)
+        return load_openf1_session(
+            year, event_name, session_name, cache_schema="driver-metadata-v2"
+        )
 
     # Before 2023, use FastF1. The official archive now requires F1TV authentication.
     session = fastf1.get_session(year, round_no, session_code)
@@ -628,9 +638,30 @@ with tab_replay:
                 float(selected_lap["LapTime"].total_seconds())
                 if pd.notna(selected_lap["LapTime"]) else np.nan
             )
-            marker_label = session.driver_full_names.get(replay_driver, replay_driver)
-            marker_colour = session.driver_colors.get(replay_driver, "#E10600")
-            driver_number = session.driver_numbers.get(replay_driver)
+            # Use getattr for backward compatibility with session objects
+            # cached by an earlier deployment that predates these metadata fields.
+            full_name_map = getattr(session, "driver_full_names", {}) or {}
+            colour_map = getattr(session, "driver_colors", {}) or {}
+            number_map = getattr(session, "driver_numbers", {}) or {}
+            marker_label = full_name_map.get(replay_driver, replay_driver)
+            if marker_label == replay_driver:
+                old_results = getattr(session, "results", pd.DataFrame())
+                if isinstance(old_results, pd.DataFrame) and {
+                    "Abbreviation", "FullName"
+                }.issubset(old_results.columns):
+                    name_match = old_results.loc[
+                        old_results["Abbreviation"] == replay_driver, "FullName"
+                    ].dropna()
+                    if not name_match.empty:
+                        marker_label = str(name_match.iloc[0])
+            marker_colour = colour_map.get(replay_driver, "#E10600")
+            driver_number = number_map.get(replay_driver)
+            if driver_number is None and "DriverNumber" in driver_laps.columns:
+                available_numbers = pd.to_numeric(
+                    driver_laps["DriverNumber"], errors="coerce"
+                ).dropna()
+                if not available_numbers.empty:
+                    driver_number = int(available_numbers.iloc[0])
             if st.button("LOAD CAR POSITION DATA", type="primary", key="load_car_position_data"):
                 st.session_state["car_position_replay_loaded"] = True
                 st.session_state.pop("openf1_location_error", None)
