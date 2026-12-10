@@ -1,0 +1,115 @@
+# Project Report — F1 RaceLab
+
+## 1. Project title
+
+**Web-Based Formula 1 Race Telemetry Visualisation and Vehicle Performance Analysis**
+
+## 2. Problem statement
+
+Motorsport sessions produce high-volume timing, position and car telemetry data. Raw tables are difficult to interpret quickly, and desktop-only replay tools can be inconvenient to access across devices. This project builds a browser-based analysis workspace that turns supported historical Formula 1 session data into interactive visualisations and basic engineering indicators.
+
+## 3. Aim
+
+To develop a web application for exploring Formula 1 session performance and demonstrating how telemetry can be used for comparative vehicle-performance analysis.
+
+## 4. Objectives
+
+1. Retrieve historical session, lap, weather and telemetry data using FastF1.
+2. Present session classification, lap-time progression and sector comparisons.
+3. Compare selected drivers using speed, throttle and brake traces.
+4. Visualise a track path and provide a scrub-able comparative fastest-lap view.
+5. Summarise tyre compounds and stints.
+6. Estimate longitudinal acceleration from speed and time data, while explaining measurement limitations.
+7. Provide filtered lap data for export and further analysis.
+
+## 5. Tools and technologies
+
+| Component | Technology | Purpose |
+|---|---|---|
+| Programming language | Python 3.11 | Application logic and calculations |
+| Data source/API | FastF1 | Historical F1 session data |
+| Data processing | Pandas, NumPy | Cleaning, filtering and numerical operations |
+| Web interface | Streamlit | Interactive browser application |
+| Visualisation | Plotly | Interactive charts and track plots |
+| Version control | Git and GitHub | Source management and collaboration |
+| Deployment | Streamlit Community Cloud | Public web hosting |
+
+## 6. System architecture
+
+1. **Data retrieval:** The selected season, event and session are passed to FastF1.
+2. **Data loading:** Lap timing is loaded first alongside telemetry where available. If telemetry retrieval fails, the application attempts a timing-only load.
+3. **Processing:** Pandas filters driver laps and calculates lap/sector metrics. NumPy is used for numerical operations.
+4. **Engineering calculation:** Speed is converted from km/h to m/s. Longitudinal acceleration is estimated using a finite difference.
+5. **Visualisation:** Plotly renders timing, telemetry, tyre, track and engineering plots.
+6. **Presentation/export:** Streamlit presents the analysis and offers a CSV export of filtered lap data.
+
+## 7. Engineering methodology
+
+### 7.1 Speed conversion
+
+FastF1 telemetry speed is represented in km/h. Convert it to m/s before calculating acceleration:
+
+\[
+v_{m/s}=\frac{v_{km/h}}{3.6}
+\]
+
+### 7.2 Longitudinal acceleration estimate
+
+For two successive telemetry samples:
+
+\[
+a_x \approx \frac{v_i-v_{i-1}}{t_i-t_{i-1}}
+\]
+
+where speed is in m/s and time is in seconds. Positive values indicate increasing speed; negative values indicate deceleration.
+
+This is a finite-difference estimate. It can amplify noise from sampling, interpolation and speed measurement. It should not be presented as a direct IMU measurement or as a direct calculation of tyre force.
+
+### 7.3 Comparative lap-progress view
+
+For each selected driver, the application obtains that driver's fastest available lap and telemetry coordinates. The slider selects a percentage of that lap's total distance. The displayed marker is placed at the nearest telemetry sample for that percentage.
+
+The view compares positions at equivalent *normalised lap-distance progress*. It is not synchronised to a shared race clock and is not a substitute for a full-field race replay.
+
+### 7.4 Tyre and stint analysis
+
+Lap records are grouped by driver, stint and compound. The application reports stint lap ranges, lap counts, mean lap time and best lap time. These summaries support exploratory comparisons; they do not by themselves isolate tyre degradation from fuel load, traffic, track evolution, weather or driver pace.
+
+## 8. Main application modules
+
+- **Lap Replay:** Track path and driver markers at selected normalised lap-distance progress.
+- **Race Overview:** Lap-time progression, session classification and best sector-time comparisons.
+- **Telemetry Lab:** Driver speed, throttle and brake comparisons.
+- **Tyre Strategy:** Compound and stint summaries with lap-time scatter plots.
+- **Engineering:** Estimated longitudinal acceleration and telemetry-derived circuit path.
+- **Raw Data:** Driver filtering, lap table and CSV export.
+
+## 9. Limitations
+
+- Historical data availability depends on FastF1 and its upstream providers.
+- Some telemetry may be unavailable or require additional provider authentication.
+- Data availability and fields vary by season and session.
+- The comparative lap replay uses separate fastest laps and normalised distance; it does not reconstruct simultaneous race positions or race-control events.
+- Derived acceleration is sensitive to sampling and measurement noise.
+- Tyre comparisons are descriptive and do not establish causation.
+- This is an educational, unofficial project and is not affiliated with Formula 1 or its teams.
+
+## 10. Future scope
+
+- Full race-time-synchronised car position replay, where consistent position data is available.
+- Sector-based braking-point and corner-entry comparisons.
+- Regression-based tyre performance analysis with controls for confounding variables.
+- Pit-stop timing and undercut/overcut strategy analysis.
+- Downloadable engineering report for a selected event and driver.
+- User-selectable reference laps and more detailed driver overlays.
+
+## 11. References
+
+- [FastF1 documentation](https://docs.fastf1.dev/)
+- [FastF1 event and session reference](https://docs.fastf1.dev/api_reference/events.html)
+- [Streamlit Community Cloud documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud)
+- [Original F1 Race Replay repository](https://github.com/IAmTomShaw/f1-race-replay)
+
+## 12. Attribution
+
+The original desktop replay code belongs to its upstream author, [Tom Shaw](https://github.com/IAmTomShaw). This fork adds the web analytics interface and this project documentation. Preserve the upstream project's licence and attribution when distributing or modifying its code.
