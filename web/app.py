@@ -448,6 +448,7 @@ def telemetry_for_lap(session, driver, lap_number=None):
             return pd.DataFrame()
         if tel.empty:
             return tel
+        st.session_state.pop("openf1_telemetry_error", None)
         tel["Driver"] = driver
         tel["LapNumber"] = int(fastest["LapNumber"])
         return tel
@@ -522,6 +523,10 @@ with st.sidebar:
 st.markdown(f'<div class="section-kicker">{year} season / round {round_no:02d}</div>', unsafe_allow_html=True)
 st.subheader(f"{event_row.get('EventName', 'Grand Prix')}  ·  {session_code}")
 if load_clicked:
+    st.session_state.pop("openf1_telemetry_error", None)
+    st.session_state["lap_replay_enabled"] = False
+    st.session_state["driver_comparison_enabled"] = False
+    st.session_state["engineering_data_enabled"] = False
     st.session_state["requested_session"] = (
         int(year),
         int(round_no),
@@ -671,22 +676,22 @@ with tab_replay:
                 "Brake": int(current_point["Brake"]) if "Brake" in current_point and pd.notna(current_point["Brake"]) else "—",
             })
             replay_count += 1
-    if replay_count:
-        replay_fig.update_layout(
-            template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
-            title=f"Track position at {replay_progress}% lap distance",
-            yaxis_scaleanchor="x", height=540,
-            xaxis_title="Local X", yaxis_title="Local Y",
-            margin=dict(l=10, r=10, t=45, b=10), legend_title=""
-        )
-        st.plotly_chart(replay_fig, use_container_width=True)
-        st.dataframe(pd.DataFrame(replay_rows), hide_index=True, use_container_width=True)
-    else:
-        error_message = st.session_state.get("openf1_telemetry_error")
-        if error_message:
-            st.warning(f"Telemetry could not be retrieved: {error_message}")
+        if replay_count:
+            replay_fig.update_layout(
+                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
+                title=f"Track position at {replay_progress}% lap distance",
+                yaxis_scaleanchor="x", height=540,
+                xaxis_title="Local X", yaxis_title="Local Y",
+                margin=dict(l=10, r=10, t=45, b=10), legend_title=""
+            )
+            st.plotly_chart(replay_fig, use_container_width=True)
+            st.dataframe(pd.DataFrame(replay_rows), hide_index=True, use_container_width=True)
         else:
-            st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
+            error_message = st.session_state.get("openf1_telemetry_error")
+            if error_message:
+                st.warning(f"Telemetry could not be retrieved: {error_message}")
+            else:
+                st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
 
 with tab_overview:
     if not getattr(session, "_racelab_telemetry_available", True):
