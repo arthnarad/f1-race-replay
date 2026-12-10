@@ -5,6 +5,7 @@ A web dashboard extension for the original [F1 Race Replay](https://github.com/I
 ## Web application features
 
 - Season, Grand Prix and session selection
+- OpenF1 historical-data support for 2023 onwards; FastF1 for earlier sessions
 - Comparative lap-progress replay with a track map and distance-progress scrubber
 - Lap-time progression, classification and sector comparisons
 - Driver telemetry comparison: speed, throttle and brake
@@ -38,11 +39,21 @@ The original desktop setup remains available through the upstream project's inst
 
 The app dependencies are declared in `web/requirements.txt`. Streamlit Community Cloud checks for a dependency file next to the entrypoint before checking the repository root, so the desktop dependencies in root `requirements.txt` are not used for this web app. See the [Streamlit dependency documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/app-dependencies).
 
-## Data availability
+## Data sources and availability
 
-FastF1 retrieves historical timing and telemetry from its supported data providers and caches downloads. First-time loads can be slow. Availability varies by event and data source. Some telemetry may be restricted by provider authentication requirements; when telemetry fails, the dashboard attempts to load lap timing and classification without it. See the [FastF1 documentation](https://docs.fastf1.dev/).
+### 2023 onwards: OpenF1
 
-Longitudinal acceleration is estimated by differentiating speed (converted from km/h to m/s) with respect to telemetry time. It is sensitive to sampling and measurement noise; treat it as an educational estimate, not a direct instrumented vehicle measurement. A circuit path is reconstructed from telemetry coordinates; it is not a surveyed track map.
+The web app uses the [OpenF1 API](https://openf1.org/docs/) for historical sessions from 2023 onwards. Its historical endpoints are free and do not require an API key or subscription. The adapter retrieves meeting/session metadata, lap and sector timing, driver information, session results, tyre stints, weather, car telemetry and approximate track coordinates.
+
+OpenF1 is an independent, unofficial data service. Its free tier documents limits of 3 requests per second and 30 requests per minute. The app caches historical responses and spaces uncached requests to reduce rate-limit errors. The API's location samples are approximately 3.7 Hz and are intended for estimating progress around the circuit, not precise GPS or lateral-placement analysis. Some endpoints or fields may be missing for individual sessions.
+
+### Before 2023: FastF1
+
+The app uses FastF1 for pre-2023 seasons. Current FastF1 archive access requires an active F1 TV Access, Pro or Premium subscription. For a private Streamlit deployment, credentials can be added under **App settings → Secrets** using `F1_USERNAME` and `F1_PASSWORD`. Do not commit credentials to GitHub or expose a public app authenticated with a personal subscription. See the [FastF1 authentication guide](https://docs.fastf1.dev/api_reference/accounts_auth.html).
+
+### Engineering-data limitations
+
+Longitudinal acceleration is estimated by differentiating speed (converted from km/h to m/s) with respect to telemetry time. It is sensitive to sampling and measurement noise; treat it as an educational estimate, not a direct instrumented vehicle measurement. A circuit path is reconstructed from sampled telemetry coordinates; it is not a surveyed track map. The comparative lap-progress replay uses the fastest lap for each selected driver and normalises by lap distance; it is not a shared-clock race simulation.
 
 ## Academic project framing
 
