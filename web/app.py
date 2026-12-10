@@ -211,12 +211,11 @@ with m4: metric("MEAN AIR TEMP", avg_temp, date_text)
 tab_overview, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs(["RACE OVERVIEW", "TELEMETRY LAB", "TYRE STRATEGY", "ENGINEERING", "RAW DATA"])
 
 with tab_overview:
+    if not getattr(session, "_racelab_telemetry_available", True):
+        st.warning("Timing data loaded, but telemetry was unavailable for this session. Telemetry and vehicle-dynamics tabs may be limited.")
     left,right = st.columns([1.45,1])
     with left:
-        if not getattr(session, "_racelab_telemetry_available", True):
-    st.warning("Timing data loaded, but telemetry was unavailable for this session. Telemetry and vehicle-dynamics tabs may be limited.")
-
-    st.markdown("### Lap-time progression")
+        st.markdown("### Lap-time progression")
         plot_data = laps.dropna(subset=["LapTimeSeconds"]).copy()
         if not plot_data.empty:
             fig = px.line(plot_data, x="LapNumber", y="LapTimeSeconds", color="Driver", markers=False,
