@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
+from pathlib import Path
 
 import fastf1
 import numpy as np
@@ -11,6 +12,14 @@ import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(page_title="F1 RaceLab | Race Analytics", page_icon="🏎️", layout="wide")
+
+# FastF1's on-disk cache reduces repeated provider downloads across app reruns.
+FASTF1_CACHE_DIR = Path(".fastf1-cache")
+FASTF1_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+if hasattr(fastf1.Cache, "configure"):
+    fastf1.Cache.configure(cache_dir=str(FASTF1_CACHE_DIR))
+else:
+    fastf1.Cache.enable_cache(str(FASTF1_CACHE_DIR))
 
 RED = "#E10600"
 BG = "#090B10"
@@ -208,7 +217,66 @@ with m2: metric("DRIVERS", str(len(drivers)), "With recorded lap data")
 with m3: metric("LAPS", str(total_laps), "Maximum recorded lap number")
 with m4: metric("MEAN AIR TEMP", avg_temp, date_text)
 
-tab_overview, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs(["RACE OVERVIEW", "TELEMETRY LAB", "TYRE STRATEGY", "ENGINEERING", "RAW DATA"])
+tab_replay, tab_overview, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs(["LAP REPLAY", "RACE OVERVIEW", "TELEMETRY LAB", "TYRE STRATEGY", "ENGINEERING", "RAW DATA"])
+
+with tab_replay:
+    st.markdown("### Comparative lap-progress replay")
+    st.caption("Each marker follows the selected driver's fastest available lap. The slider synchronizes by percentage of lap distance, not by race clock; this is a lap comparison view rather than a full-field race simulation.")
+    replay_drivers = st.multiselect(
+        "Drivers in replay", drivers, default=drivers[:min(4, len(drivers))], key="replay_drivers"
+    )
+    replay_progress = st.slider("Lap distance progress", 0, 100, 0, 1, key="replay_progress")
+    replay_fig = go.Figure()
+    replay_rows = []
+    replay_colors = px.colors.qualitative.Bold
+    replay_count = 0
+    for replay_i, replay_driver in enumerate(replay_drivers):
+        replay_tel = telemetry_for_lap(session, replay_driver)
+        required = {"X", "Y", "Distance", "Speed"}
+        if replay_tel.empty or not required.issubset(replay_tel.columns):
+            continue
+        replay_tel = replay_tel.dropna(subset=["X", "Y", "Distance", "Speed"]).sort_values("Distance")
+        if replay_tel.empty:
+            continue
+        distance_max = float(replay_tel["Distance"].max())
+        target_distance = distance_max * replay_progress / 100.0
+        current_idx = (replay_tel["Distance"] - target_distance).abs().idxmin()
+        current_point = replay_tel.loc[current_idx]
+        line_color = replay_colors[replay_i % len(replay_colors)]
+        replay_fig.add_trace(go.Scatter(
+            x=replay_tel["X"], y=replay_tel["Y"], mode="lines",
+            name=f"{replay_driver} lap path",
+            line=dict(color=line_color, width=2), opacity=0.55,
+            hoverinfo="skip"
+        ))
+        replay_fig.add_trace(go.Scatter(
+            x=[current_point["X"]], y=[current_point["Y"]], mode="markers",
+            name=f"{replay_driver} position",
+            marker=dict(color=line_color, size=13, line=dict(color="#FFFFFF", width=1.5)),
+            hovertemplate=f"{replay_driver}<br>Speed: {current_point['Speed']:.0f} km/h<extra></extra>"
+        ))
+        replay_rows.append({
+            "Driver": replay_driver,
+            "Lap": int(current_point["LapNumber"]) if "LapNumber" in current_point else "—",
+            "Distance (m)": round(float(current_point["Distance"]), 1),
+            "Speed (km/h)": round(float(current_point["Speed"]), 1),
+            "Gear": int(current_point["nGear"]) if "nGear" in current_point and pd.notna(current_point["nGear"]) else "—",
+            "Throttle (%)": round(float(current_point["Throttle"]), 1) if "Throttle" in current_point and pd.notna(current_point["Throttle"]) else "—",
+            "Brake": int(current_point["Brake"]) if "Brake" in current_point and pd.notna(current_point["Brake"]) else "—",
+        })
+        replay_count += 1
+    if replay_count:
+        replay_fig.update_layout(
+            template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
+            title=f"Track position at {replay_progress}% lap distance",
+            yaxis_scaleanchor="x", height=540,
+            xaxis_title="Local X", yaxis_title="Local Y",
+            margin=dict(l=10, r=10, t=45, b=10), legend_title=""
+        )
+        st.plotly_chart(replay_fig, use_container_width=True)
+        st.dataframe(pd.DataFrame(replay_rows), hide_index=True, use_container_width=True)
+    else:
+        st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
 
 with tab_overview:
     if not getattr(session, "_racelab_telemetry_available", True):
