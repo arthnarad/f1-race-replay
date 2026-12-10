@@ -38,7 +38,7 @@ To develop a web application for exploring Formula 1 session performance and dem
 
 1. **Data retrieval:** The selected season, event and session are routed to OpenF1 for seasons from 2023 onwards, and to FastF1 for earlier seasons.
 2. **Data loading:** For OpenF1, session and driver identifiers are used to retrieve lap timing, sector times, results, stints, weather and telemetry. For pre-2023 FastF1 requests, archive access may require F1 TV authentication. Missing lap data is checked before downstream analysis.
-3. **Processing:** Pandas filters driver laps and calculates lap/sector metrics. NumPy is used for numerical operations.
+3. **Processing:** Pandas filters driver laps and calculates lap/sector metrics. NumPy is used for numerical operations. OpenF1 requests are cached, spaced and kept within a conservative rolling-minute request budget; car telemetry is fetched only when a user requests a replay or engineering comparison.
 4. **Engineering calculation:** Speed is converted from km/h to m/s. Longitudinal acceleration is estimated using a finite difference.
 5. **Visualisation:** Plotly renders timing, telemetry, tyre, track and engineering plots.
 6. **Presentation/export:** Streamlit presents the analysis and offers a CSV export of filtered lap data.
@@ -86,7 +86,7 @@ Lap records are grouped by driver, stint and compound. The application reports s
 
 ## 9. Limitations
 
-- OpenF1 is an independent, unofficial API. Its free historical coverage begins in 2023 and is subject to documented request limits.
+- OpenF1 is an independent, unofficial API. Its free historical coverage begins in 2023 and is subject to documented limits of 3 requests per second and 30 requests per minute; F1 RaceLab reserves headroom below that published limit.
 - FastF1 access to pre-2023 archive data requires an active F1 TV Access, Pro or Premium subscription.
 - Data availability and fields vary by season and session.
 - OpenF1 track-location samples are approximate and sampled at about 3.7 Hz; they do not provide precise GPS or lateral-position information.
