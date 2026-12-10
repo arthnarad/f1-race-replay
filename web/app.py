@@ -4,6 +4,7 @@ import math
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -95,17 +96,32 @@ OPENF1_BASE_URL = "https://api.openf1.org/v1"
 
 
 class _OpenF1RequestPacer:
-    """Space outbound requests to stay below OpenF1's 3 requests/second limit."""
+    """Enforce conservative per-second and rolling per-minute API budgets."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._next_request_at = 0.0
+        self._request_times = deque()
 
     def wait(self):
         with self._lock:
             now = time.monotonic()
+            while self._request_times and now - self._request_times[0] >= 60:
+                self._request_times.popleft()
+
+            # OpenF1's free tier allows 30 requests/minute. Reserve headroom
+            # for shared Streamlit users and other app instances.
+            if len(self._request_times) >= 24:
+                raise RuntimeError(
+                    "This app has reached its conservative OpenF1 request budget "
+                    "(24 requests per minute). Wait about one minute, then retry."
+                )
+
             delay = max(0.0, self._next_request_at - now)
-            self._next_request_at = max(now, self._next_request_at) + 0.36
+            scheduled_at = now + delay
+            self._request_times.append(scheduled_at)
+            self._next_request_at = scheduled_at + 0.42
+
         if delay:
             time.sleep(delay)
 
@@ -119,16 +135,37 @@ def get_openf1_request_pacer():
 def openf1_get(endpoint: str, params: tuple) -> pd.DataFrame:
     """Fetch and cache one historical OpenF1 endpoint response."""
     get_openf1_request_pacer().wait()
-    response = requests.get(
-        f"{OPENF1_BASE_URL}/{endpoint}",
-        params=dict(params),
-        headers={"User-Agent": "F1-RaceLab/1.0 (educational project)"},
-        timeout=45,
-    )
+    try:
+        response = requests.get(
+            f"{OPENF1_BASE_URL}/{endpoint}",
+            params=dict(params),
+            headers={"User-Agent": "F1-RaceLab/1.0 (educational project)"},
+            timeout=45,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"OpenF1 network request failed for {endpoint}: {exc}") from exc
+
     if response.status_code == 429:
-        raise RuntimeError("OpenF1 rate limit reached. Wait briefly and retry.")
-    response.raise_for_status()
-    payload = response.json()
+        retry_after = response.headers.get("Retry-After", "about 60 seconds")
+        raise RuntimeError(
+            "OpenF1 rate limit reached (free tier: 3 requests/second and "
+            f"30 requests/minute). Retry after {retry_after}."
+        )
+    if response.status_code in (401, 403):
+        raise RuntimeError(
+            "OpenF1 denied this request. Historical data is free, but a session "
+            "within the live-data window requires an authenticated OpenF1 plan."
+        )
+    if response.status_code >= 400:
+        detail = response.text[:250].replace("\\n", " ")
+        raise RuntimeError(
+            f"OpenF1 returned HTTP {response.status_code} for {endpoint}: {detail}"
+        )
+
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError(f"OpenF1 returned invalid JSON for {endpoint}.") from exc
     return pd.DataFrame(payload if isinstance(payload, list) else [])
 
 
@@ -399,12 +436,16 @@ def telemetry_for_lap(session, driver, lap_number=None):
         driver_number = session.driver_numbers.get(driver)
         if driver_number is None:
             return pd.DataFrame()
-        tel = openf1_lap_telemetry(
-            int(session.session_key),
-            int(driver_number),
-            fastest["DateStart"].isoformat() if pd.notna(fastest["DateStart"]) else "",
-            float(fastest["LapTime"].total_seconds()),
-        ).copy()
+        try:
+            tel = openf1_lap_telemetry(
+                int(session.session_key),
+                int(driver_number),
+                fastest["DateStart"].isoformat() if pd.notna(fastest["DateStart"]) else "",
+                float(fastest["LapTime"].total_seconds()),
+            ).copy()
+        except (requests.RequestException, RuntimeError) as exc:
+            st.session_state["openf1_telemetry_error"] = str(exc)
+            return pd.DataFrame()
         if tel.empty:
             return tel
         tel["Driver"] = driver
@@ -583,48 +624,53 @@ with tab_replay:
     st.markdown("### Comparative lap-progress replay")
     st.caption("Each marker follows the selected driver's fastest available lap. The slider synchronizes by percentage of lap distance, not by race clock; this is a lap comparison view rather than a full-field race simulation.")
     replay_drivers = st.multiselect(
-        "Drivers in replay", drivers, default=drivers[:min(4, len(drivers))], max_selections=5, key="replay_drivers"
+        "Drivers in replay", drivers, default=drivers[:min(2, len(drivers))], max_selections=3, key="replay_drivers"
     )
     replay_progress = st.slider("Lap distance progress", 0, 100, 0, 1, key="replay_progress")
-    replay_fig = go.Figure()
-    replay_rows = []
-    replay_colors = px.colors.qualitative.Bold
-    replay_count = 0
-    for replay_i, replay_driver in enumerate(replay_drivers):
-        replay_tel = telemetry_for_lap(session, replay_driver)
-        required = {"X", "Y", "Distance", "Speed"}
-        if replay_tel.empty or not required.issubset(replay_tel.columns):
-            continue
-        replay_tel = replay_tel.dropna(subset=["X", "Y", "Distance", "Speed"]).sort_values("Distance")
-        if replay_tel.empty:
-            continue
-        distance_max = float(replay_tel["Distance"].max())
-        target_distance = distance_max * replay_progress / 100.0
-        current_idx = (replay_tel["Distance"] - target_distance).abs().idxmin()
-        current_point = replay_tel.loc[current_idx]
-        line_color = replay_colors[replay_i % len(replay_colors)]
-        replay_fig.add_trace(go.Scatter(
-            x=replay_tel["X"], y=replay_tel["Y"], mode="lines",
-            name=f"{replay_driver} lap path",
-            line=dict(color=line_color, width=2), opacity=0.55,
-            hoverinfo="skip"
-        ))
-        replay_fig.add_trace(go.Scatter(
-            x=[current_point["X"]], y=[current_point["Y"]], mode="markers",
-            name=f"{replay_driver} position",
-            marker=dict(color=line_color, size=13, line=dict(color="#FFFFFF", width=1.5)),
-            hovertemplate=f"{replay_driver}<br>Speed: {current_point['Speed']:.0f} km/h<extra></extra>"
-        ))
-        replay_rows.append({
-            "Driver": replay_driver,
-            "Lap": int(current_point["LapNumber"]) if "LapNumber" in current_point else "—",
-            "Distance (m)": round(float(current_point["Distance"]), 1),
-            "Speed (km/h)": round(float(current_point["Speed"]), 1),
-            "Gear": int(current_point["nGear"]) if "nGear" in current_point and pd.notna(current_point["nGear"]) else "—",
-            "Throttle (%)": round(float(current_point["Throttle"]), 1) if "Throttle" in current_point and pd.notna(current_point["Throttle"]) else "—",
-            "Brake": int(current_point["Brake"]) if "Brake" in current_point and pd.notna(current_point["Brake"]) else "—",
-        })
-        replay_count += 1
+    if st.button("LOAD LAP REPLAY", type="primary", key="load_lap_replay"):
+        st.session_state["lap_replay_enabled"] = True
+    if not st.session_state.get("lap_replay_enabled", False):
+        st.info("Choose up to three drivers, then select LOAD LAP REPLAY. Telemetry downloads only when requested.")
+    else:
+        replay_fig = go.Figure()
+        replay_rows = []
+        replay_colors = px.colors.qualitative.Bold
+        replay_count = 0
+        for replay_i, replay_driver in enumerate(replay_drivers):
+            replay_tel = telemetry_for_lap(session, replay_driver)
+            required = {"X", "Y", "Distance", "Speed"}
+            if replay_tel.empty or not required.issubset(replay_tel.columns):
+                continue
+            replay_tel = replay_tel.dropna(subset=["X", "Y", "Distance", "Speed"]).sort_values("Distance")
+            if replay_tel.empty:
+                continue
+            distance_max = float(replay_tel["Distance"].max())
+            target_distance = distance_max * replay_progress / 100.0
+            current_idx = (replay_tel["Distance"] - target_distance).abs().idxmin()
+            current_point = replay_tel.loc[current_idx]
+            line_color = replay_colors[replay_i % len(replay_colors)]
+            replay_fig.add_trace(go.Scatter(
+                x=replay_tel["X"], y=replay_tel["Y"], mode="lines",
+                name=f"{replay_driver} lap path",
+                line=dict(color=line_color, width=2), opacity=0.55,
+                hoverinfo="skip"
+            ))
+            replay_fig.add_trace(go.Scatter(
+                x=[current_point["X"]], y=[current_point["Y"]], mode="markers",
+                name=f"{replay_driver} position",
+                marker=dict(color=line_color, size=13, line=dict(color="#FFFFFF", width=1.5)),
+                hovertemplate=f"{replay_driver}<br>Speed: {current_point['Speed']:.0f} km/h<extra></extra>"
+            ))
+            replay_rows.append({
+                "Driver": replay_driver,
+                "Lap": int(current_point["LapNumber"]) if "LapNumber" in current_point else "—",
+                "Distance (m)": round(float(current_point["Distance"]), 1),
+                "Speed (km/h)": round(float(current_point["Speed"]), 1),
+                "Gear": int(current_point["nGear"]) if "nGear" in current_point and pd.notna(current_point["nGear"]) else "—",
+                "Throttle (%)": round(float(current_point["Throttle"]), 1) if "Throttle" in current_point and pd.notna(current_point["Throttle"]) else "—",
+                "Brake": int(current_point["Brake"]) if "Brake" in current_point and pd.notna(current_point["Brake"]) else "—",
+            })
+            replay_count += 1
     if replay_count:
         replay_fig.update_layout(
             template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
@@ -636,7 +682,11 @@ with tab_replay:
         st.plotly_chart(replay_fig, use_container_width=True)
         st.dataframe(pd.DataFrame(replay_rows), hide_index=True, use_container_width=True)
     else:
-        st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
+        error_message = st.session_state.get("openf1_telemetry_error")
+        if error_message:
+            st.warning(f"Telemetry could not be retrieved: {error_message}")
+        else:
+            st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
 
 with tab_overview:
     if not getattr(session, "_racelab_telemetry_available", True):
@@ -679,8 +729,14 @@ with tab_telemetry:
     t1,t2 = st.columns(2)
     with t1: driver_a = st.selectbox("Driver A", drivers, index=0, key="tel_a")
     with t2: driver_b = st.selectbox("Driver B", drivers, index=min(1,len(drivers)-1), key="tel_b")
-    tel_a = telemetry_for_lap(session, driver_a)
-    tel_b = telemetry_for_lap(session, driver_b)
+    if st.button("LOAD DRIVER COMPARISON", type="primary", key="load_driver_comparison"):
+        st.session_state["driver_comparison_enabled"] = True
+    if st.session_state.get("driver_comparison_enabled", False):
+        tel_a = telemetry_for_lap(session, driver_a)
+        tel_b = telemetry_for_lap(session, driver_b)
+    else:
+        tel_a, tel_b = pd.DataFrame(), pd.DataFrame()
+        st.info("Choose two drivers, then select LOAD DRIVER COMPARISON to retrieve telemetry.")
     if not tel_a.empty and not tel_b.empty:
         ta,tb = add_speed_accel(tel_a), add_speed_accel(tel_b)
         if "Distance" in ta and "Speed" in ta:
@@ -707,7 +763,11 @@ with tab_telemetry:
                               height=280,margin=dict(l=10,r=10,t=45,b=10))
             st.plotly_chart(fig,use_container_width=True)
     else:
-        st.info("Telemetry is not available for one or both selected drivers.")
+        error_message = st.session_state.get("openf1_telemetry_error")
+        if error_message:
+            st.warning(f"Telemetry could not be retrieved: {error_message}")
+        else:
+            st.info("Telemetry is not available for one or both selected drivers.")
 
 with tab_tyre:
     st.markdown("### Tyre stint and compound analysis")
@@ -732,7 +792,11 @@ with tab_tyre:
 with tab_engineering:
     st.markdown("### Vehicle dynamics & performance engineering")
     selected = st.selectbox("Select driver for engineering analysis",drivers,key="eng_driver")
-    tel = telemetry_for_lap(session,selected)
+    if st.button("LOAD ENGINEERING DATA", type="primary", key="load_engineering_data"):
+        st.session_state["engineering_data_enabled"] = True
+    tel = telemetry_for_lap(session, selected) if st.session_state.get("engineering_data_enabled", False) else pd.DataFrame()
+    if not st.session_state.get("engineering_data_enabled", False):
+        st.info("Select a driver, then select LOAD ENGINEERING DATA to retrieve telemetry.")
     if not tel.empty:
         eng = add_speed_accel(tel)
         a,b,c = st.columns(3)
@@ -758,7 +822,11 @@ with tab_engineering:
                               xaxis_title="Local X",yaxis_title="Local Y",margin=dict(l=10,r=10,t=45,b=10))
             st.plotly_chart(fig,use_container_width=True)
     else:
-        st.info("No usable telemetry was returned for this driver.")
+        error_message = st.session_state.get("openf1_telemetry_error")
+        if error_message:
+            st.warning(f"Telemetry could not be retrieved: {error_message}")
+        else:
+            st.info("No usable telemetry was returned for this driver.")
 
 with tab_data:
     st.markdown("### Session lap data")
