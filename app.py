@@ -1,0 +1,321 @@
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+
+import fastf1
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+st.set_page_config(page_title="F1 RaceLab | Race Analytics", page_icon="🏎️", layout="wide")
+
+RED = "#E10600"
+BG = "#090B10"
+PANEL = "#121722"
+MUTED = "#8992A3"
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+:root { color-scheme: dark; }
+.stApp { background: #090B10; color: #F4F5F7; font-family: Inter, sans-serif; }
+[data-testid="stSidebar"] { background: #0E121A; border-right: 1px solid #222938; }
+.block-container { padding-top: 1.5rem; max-width: 1500px; }
+h1,h2,h3,.race-title { font-family: 'Barlow Condensed', sans-serif !important; letter-spacing: .3px; }
+h1 { font-size: 3.1rem !important; font-weight: 800 !important; }
+h2 { font-size: 2rem !important; }
+.eyebrow { color: #E10600; font-size: .72rem; font-weight: 800; letter-spacing: 2.8px; text-transform: uppercase; }
+.hero { background: linear-gradient(110deg,#181e2a 0%,#111621 55%,#241012 100%); border: 1px solid #303746; border-left: 4px solid #E10600; border-radius: 13px; padding: 24px 28px; margin-bottom: 22px; }
+.hero h1 { margin: 2px 0 0 0; line-height: 1; }
+.hero p { color: #AAB2C1; margin: 9px 0 0 0; }
+.metric { background: #121722; border: 1px solid #252D3B; border-radius: 10px; padding: 15px 17px; min-height: 90px; }
+.metric-label { color:#929BAD; font-size:.7rem; text-transform:uppercase; letter-spacing:1.4px; font-weight:700; }
+.metric-value { color:#F5F6F8; font-size:1.7rem; font-weight:800; font-family:'Barlow Condensed',sans-serif; margin-top:3px; }
+.section-kicker { color:#E10600; font-size:.7rem; letter-spacing:2px; font-weight:800; text-transform:uppercase; margin: 14px 0 2px; }
+div[data-testid="stTabs"] button { font-weight:700; }
+.stButton > button { border-radius:7px; border:1px solid #384253; }
+.stDownloadButton > button { border-radius:7px; }
+div[data-testid="stAlert"] { border-radius:9px; }
+footer {visibility:hidden;}
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown("""
+<div class="hero">
+  <div class="eyebrow">Motorsport data • telemetry • performance engineering</div>
+  <h1>F1 RACE<span style="color:#E10600">LAB</span></h1>
+  <p>A race analysis and engineering workspace powered by FastF1. Explore session timing, compare drivers, and inspect on-track vehicle performance.</p>
+</div>
+""", unsafe_allow_html=True)
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_schedule(year: int) -> pd.DataFrame:
+    schedule = fastf1.get_event_schedule(year, include_testing=False)
+    return schedule.copy()
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_session_data(year: int, round_no: int, session_code: str):
+    session = fastf1.get_session(year, round_no, session_code)
+    session.load(telemetry=True, laps=True, weather=True, messages=False)
+    return session
+
+def fmt_time(value):
+    if pd.isna(value):
+        return "—"
+    try:
+        return str(value).replace("0 days ", "").split(".")[0]
+    except Exception:
+        return str(value)
+
+def metric(label, value, sub=""):
+    st.markdown(f'<div class="metric"><div class="metric-label">{label}</div><div class="metric-value">{value}</div><div style="color:#778195;font-size:.72rem">{sub}</div></div>', unsafe_allow_html=True)
+
+def clean_laps(laps):
+    if laps is None or laps.empty:
+        return pd.DataFrame()
+    data = laps.copy()
+    for col in ["LapTime", "Sector1Time", "Sector2Time", "Sector3Time"]:
+        if col in data:
+            data[col + "Seconds"] = data[col].dt.total_seconds()
+    return data
+
+def telemetry_for_lap(session, driver, lap_number=None):
+    laps = session.laps.pick_drivers(driver).copy()
+    laps = laps.dropna(subset=["LapTime"])
+    if lap_number is not None:
+        laps = laps[laps["LapNumber"] == lap_number]
+    if laps.empty:
+        return pd.DataFrame()
+    fastest = laps.pick_fastest()
+    try:
+        tel = fastest.get_telemetry().copy()
+        tel["Driver"] = driver
+        tel["LapNumber"] = int(fastest["LapNumber"])
+        return tel
+    except Exception:
+        return pd.DataFrame()
+
+def add_speed_accel(data):
+    d = data.copy()
+    if "Speed" in d:
+        speed_ms = pd.to_numeric(d["Speed"], errors="coerce") / 3.6
+        if "Time" in d:
+            seconds = d["Time"].dt.total_seconds()
+            dt = seconds.diff()
+            d["Longitudinal Accel (m/s²)"] = speed_ms.diff() / dt.replace(0, np.nan)
+        else:
+            d["Longitudinal Accel (m/s²)"] = np.nan
+    return d
+
+with st.sidebar:
+    st.markdown('<div class="eyebrow">Session control</div>', unsafe_allow_html=True)
+    year = st.selectbox("Season", list(range(pd.Timestamp.now().year, 2017, -1)), index=0)
+    try:
+        schedule = get_schedule(int(year))
+        if schedule.empty:
+            st.warning("No event schedule returned for this season.")
+            st.stop()
+        event_labels = [f"{int(row['RoundNumber']):02d}  ·  {row['EventName']}" for _, row in schedule.iterrows()]
+        event_idx = st.selectbox("Grand Prix", range(len(event_labels)), format_func=lambda i: event_labels[i])
+        event_row = schedule.iloc[event_idx]
+        round_no = int(event_row["RoundNumber"])
+        session_options = ["FP1", "FP2", "FP3", "SQ", "S", "Q", "R"]
+        available = [s for s in session_options if pd.notna(event_row.get({"FP1":"Session1Date","FP2":"Session2Date","FP3":"Session3Date","Q":"Session4Date","R":"Session5Date","S":"Session4Date","SQ":"Session3Date"}.get(s,"Session1Date")))]
+        session_code = st.selectbox("Session", available or ["R"], index=(available or ["R"]).index("R") if "R" in (available or ["R"]) else 0)
+    except Exception as exc:
+        st.error(f"Could not load the season schedule: {exc}")
+        st.stop()
+    st.markdown("---")
+    st.caption("Data is loaded from FastF1 and cached for faster repeat access.")
+    load_clicked = st.button("LOAD SESSION", type="primary", use_container_width=True)
+
+st.markdown(f'<div class="section-kicker">{year} season / round {round_no:02d}</div>', unsafe_allow_html=True)
+st.subheader(f"{event_row.get('EventName', 'Grand Prix')}  ·  {session_code}")
+if load_clicked:
+    st.session_state["requested_session"] = (int(year), int(round_no), session_code)
+
+session_key = st.session_state.get("requested_session")
+if not session_key:
+    st.info("Select a season, Grand Prix and session in the sidebar, then select **LOAD SESSION**. Historical data may take longer to download on the first run.")
+    st.markdown("### Platform modules")
+    c1,c2,c3 = st.columns(3)
+    with c1: metric("01 · TIMING", "Lap & sector analysis", "Session classification and pace")
+    with c2: metric("02 · TELEMETRY", "Vehicle dynamics", "Speed, throttle, brake and gear")
+    with c3: metric("03 · STRATEGY", "Tyre performance", "Stints, compounds and pit stops")
+    st.stop()
+
+if session_key != (int(year), int(round_no), session_code):
+    st.warning("The loaded session differs from the current sidebar selection. Load the new selection to update.")
+    st.stop()
+
+try:
+    with st.spinner("Loading Formula 1 session data. First-time downloads can take several minutes..."):
+        session = load_session_data(*session_key)
+except Exception as exc:
+    st.error("The session could not be loaded. Some telemetry is restricted by the F1TV authentication requirements or unavailable for this event.")
+    st.code(str(exc))
+    st.markdown("[FastF1 documentation](https://docs.fastf1.dev/) · [Original project](https://github.com/IAmTomShaw/f1-race-replay)")
+    st.stop()
+
+laps = clean_laps(session.laps)
+if laps.empty:
+    st.warning("No lap timing data is available for this session.")
+    st.stop()
+
+results = session.results.copy() if session.results is not None else pd.DataFrame()
+drivers = sorted(laps["Driver"].dropna().astype(str).unique().tolist())
+if not drivers:
+    st.warning("No driver data was returned for this session.")
+    st.stop()
+
+event_name = str(session.event.get("EventName", "Formula 1"))
+event_date = session.event.get("EventDate")
+date_text = pd.Timestamp(event_date).strftime("%d %B %Y") if pd.notna(event_date) else "Date unavailable"
+fastest_lap = laps["LapTime"].min()
+fastest_driver = laps.loc[laps["LapTime"].idxmin(), "Driver"]
+total_laps = int(laps["LapNumber"].max()) if laps["LapNumber"].notna().any() else 0
+weather = session.weather_data.copy() if hasattr(session, "weather_data") and session.weather_data is not None else pd.DataFrame()
+avg_temp = f"{weather['AirTemp'].mean():.1f}°C" if not weather.empty and "AirTemp" in weather else "—"
+
+m1,m2,m3,m4 = st.columns(4)
+with m1: metric("FASTEST LAP", fmt_time(fastest_lap), str(fastest_driver))
+with m2: metric("DRIVERS", str(len(drivers)), "With recorded lap data")
+with m3: metric("LAPS", str(total_laps), "Maximum recorded lap number")
+with m4: metric("MEAN AIR TEMP", avg_temp, date_text)
+
+tab_overview, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs(["RACE OVERVIEW", "TELEMETRY LAB", "TYRE STRATEGY", "ENGINEERING", "RAW DATA"])
+
+with tab_overview:
+    left,right = st.columns([1.45,1])
+    with left:
+        st.markdown("### Lap-time progression")
+        plot_data = laps.dropna(subset=["LapTimeSeconds"]).copy()
+        if not plot_data.empty:
+            fig = px.line(plot_data, x="LapNumber", y="LapTimeSeconds", color="Driver", markers=False,
+                          hover_data=["Compound"] if "Compound" in plot_data else None,
+                          labels={"LapNumber":"Lap","LapTimeSeconds":"Lap time (s)"},
+                          color_discrete_sequence=px.colors.qualitative.Bold)
+            fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
+                              height=390, margin=dict(l=10,r=10,t=20,b=10), legend_title="Driver",
+                              xaxis=dict(gridcolor="#252D3B"), yaxis=dict(gridcolor="#252D3B"))
+            st.plotly_chart(fig, use_container_width=True)
+    with right:
+        st.markdown("### Classification snapshot")
+        if not results.empty and "Abbreviation" in results:
+            cols = [c for c in ["Position","Abbreviation","TeamName","Points","Status"] if c in results]
+            st.dataframe(results[cols].sort_values("Position") if "Position" in cols else results[cols],
+                         hide_index=True, use_container_width=True, height=390)
+        else:
+            best = laps.sort_values("LapTime").drop_duplicates("Driver").head(20)
+            st.dataframe(best[["Driver","LapTime"]], hide_index=True, use_container_width=True)
+    st.markdown("### Sector performance")
+    sector_cols = [c for c in ["Sector1TimeSeconds","Sector2TimeSeconds","Sector3TimeSeconds"] if c in laps]
+    sector_data = laps.dropna(subset=sector_cols, how="all").groupby("Driver")[sector_cols].min().reset_index()
+    if not sector_data.empty:
+        sector_long = sector_data.melt("Driver", var_name="Sector", value_name="Fastest time (s)")
+        fig = px.bar(sector_long, x="Driver", y="Fastest time (s)", color="Sector", barmode="group",
+                     color_discrete_sequence=["#E10600","#FF8700","#00A1E8"])
+        fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D", height=330,
+                          margin=dict(l=10,r=10,t=20,b=10))
+        st.plotly_chart(fig, use_container_width=True)
+
+with tab_telemetry:
+    st.markdown("### Driver telemetry comparison")
+    t1,t2 = st.columns(2)
+    with t1: driver_a = st.selectbox("Driver A", drivers, index=0, key="tel_a")
+    with t2: driver_b = st.selectbox("Driver B", drivers, index=min(1,len(drivers)-1), key="tel_b")
+    tel_a = telemetry_for_lap(session, driver_a)
+    tel_b = telemetry_for_lap(session, driver_b)
+    if not tel_a.empty and not tel_b.empty:
+        ta,tb = add_speed_accel(tel_a), add_speed_accel(tel_b)
+        if "Distance" in ta and "Speed" in ta:
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Speed"],name=f"{driver_a} speed",line=dict(color="#E10600",width=2.5)))
+            fig.add_trace(go.Scatter(x=tb["Distance"],y=tb["Speed"],name=f"{driver_b} speed",line=dict(color="#00A1E8",width=2.5)))
+            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                              title="Speed vs distance · fastest available lap",xaxis_title="Distance (m)",yaxis_title="Speed (km/h)",
+                              height=400,margin=dict(l=10,r=10,t=45,b=10),legend_title="")
+            st.plotly_chart(fig,use_container_width=True)
+        if "Distance" in ta and "Throttle" in ta and "Throttle" in tb:
+            fig=go.Figure()
+            fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Throttle"],name=driver_a,line=dict(color="#E10600",width=2)))
+            fig.add_trace(go.Scatter(x=tb["Distance"],y=tb["Throttle"],name=driver_b,line=dict(color="#00A1E8",width=2)))
+            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                              title="Throttle application vs distance",xaxis_title="Distance (m)",yaxis_title="Throttle (%)",
+                              height=330,margin=dict(l=10,r=10,t=45,b=10),yaxis_range=[0,105])
+            st.plotly_chart(fig,use_container_width=True)
+        if "Distance" in ta and "Brake" in ta:
+            fig=go.Figure()
+            fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Brake"],name=f"{driver_a} brake",fill="tozeroy",line=dict(color="#FF8700")))
+            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                              title=f"Braking trace · {driver_a}",xaxis_title="Distance (m)",yaxis_title="Brake input",
+                              height=280,margin=dict(l=10,r=10,t=45,b=10))
+            st.plotly_chart(fig,use_container_width=True)
+    else:
+        st.info("Telemetry is not available for one or both selected drivers.")
+
+with tab_tyre:
+    st.markdown("### Tyre stint and compound analysis")
+    if "Compound" in laps and "Stint" in laps:
+        tyre = laps.dropna(subset=["Compound"]).copy()
+        tyre_summary = tyre.groupby(["Driver","Stint","Compound"],dropna=False).agg(
+            StartLap=("LapNumber","min"),EndLap=("LapNumber","max"),
+            Laps=("LapNumber","count"),MeanLapTime=("LapTimeSeconds","mean"),
+            BestLap=("LapTimeSeconds","min")).reset_index()
+        tyre_summary["MeanLapTime"] = tyre_summary["MeanLapTime"].round(3)
+        tyre_summary["BestLap"] = tyre_summary["BestLap"].round(3)
+        st.dataframe(tyre_summary,hide_index=True,use_container_width=True)
+        fig=px.scatter(tyre.dropna(subset=["LapTimeSeconds"]),x="LapNumber",y="LapTimeSeconds",
+                       color="Compound",symbol="Driver",hover_data=["Stint","TyreLife"] if "TyreLife" in tyre else ["Stint"],
+                       color_discrete_map={"SOFT":"#E10600","MEDIUM":"#FFD12E","HARD":"#E7E9ED","INTERMEDIATE":"#39B86B","WET":"#2588D8"})
+        fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                          title="Lap time by compound and lap",xaxis_title="Lap",yaxis_title="Lap time (s)",height=400)
+        st.plotly_chart(fig,use_container_width=True)
+    else:
+        st.info("Tyre compound or stint data is unavailable in this session.")
+
+with tab_engineering:
+    st.markdown("### Vehicle dynamics & performance engineering")
+    selected = st.selectbox("Select driver for engineering analysis",drivers,key="eng_driver")
+    tel = telemetry_for_lap(session,selected)
+    if not tel.empty:
+        eng = add_speed_accel(tel)
+        a,b,c = st.columns(3)
+        if "Speed" in eng:
+            with a: metric("MAXIMUM SPEED",f"{eng['Speed'].max():.0f} km/h","Fastest-lap telemetry")
+            with b: metric("MINIMUM SPEED",f"{eng['Speed'].min():.0f} km/h","Fastest-lap telemetry")
+        if "Longitudinal Accel (m/s²)" in eng:
+            valid_acc = eng["Longitudinal Accel (m/s²)"].replace([np.inf,-np.inf],np.nan).dropna()
+            with c: metric("PEAK |LONG. ACCEL|",f"{valid_acc.abs().max():.2f} m/s²" if not valid_acc.empty else "—","Estimated from speed derivative")
+            if "Distance" in eng:
+                fig=px.line(eng,x="Distance",y="Longitudinal Accel (m/s²)",title="Estimated longitudinal acceleration vs distance")
+                fig.add_hline(y=0,line_dash="dash",line_color="#8992A3")
+                fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                                  xaxis_title="Distance (m)",yaxis_title="Acceleration (m/s²)",height=350)
+                st.plotly_chart(fig,use_container_width=True)
+        st.markdown("**Interpretation notes**")
+        st.caption("Positive longitudinal acceleration indicates acceleration; negative values indicate deceleration. The derivative is a telemetry-based estimate and can be noisy because of sampling, resampling and GPS/speed measurement. It is not a direct measurement of tyre force or vehicle longitudinal acceleration from an IMU.")
+        if "X" in eng and "Y" in eng:
+            fig=go.Figure()
+            fig.add_trace(go.Scatter(x=eng["X"],y=eng["Y"],mode="lines",line=dict(color="#E10600",width=4),name="Lap path"))
+            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                              title="Circuit path from telemetry",yaxis_scaleanchor="x",height=450,
+                              xaxis_title="Local X",yaxis_title="Local Y",margin=dict(l=10,r=10,t=45,b=10))
+            st.plotly_chart(fig,use_container_width=True)
+    else:
+        st.info("No usable telemetry was returned for this driver.")
+
+with tab_data:
+    st.markdown("### Session lap data")
+    available_cols=[c for c in ["Driver","Team","LapNumber","Position","LapTime","Sector1Time","Sector2Time","Sector3Time","Compound","TyreLife","FreshTyre","Stint","PitInTime","PitOutTime"] if c in laps]
+    search_driver=st.multiselect("Filter drivers",drivers,default=drivers[:min(5,len(drivers))])
+    filtered=laps[laps["Driver"].isin(search_driver)][available_cols]
+    st.dataframe(filtered,hide_index=True,use_container_width=True,height=470)
+    st.download_button("Download filtered lap data (CSV)",filtered.to_csv(index=False).encode("utf-8"),
+                       file_name=f"f1_{year}_{round_no}_{session_code}_laps.csv",mime="text/csv")
+
+st.markdown("---")
+st.markdown('<div style="display:flex;justify-content:space-between;color:#788294;font-size:.75rem"><span>F1 RACELAB · EDUCATIONAL ENGINEERING ANALYTICS</span><span>Unofficial fan-made project · Not affiliated with Formula 1</span></div>',unsafe_allow_html=True)
