@@ -240,6 +240,15 @@ def load_openf1_session(year: int, event_name: str, session_name: str):
     ]:
         laps[target] = pd.to_timedelta(pd.to_numeric(laps[source], errors="coerce"), unit="s")
     laps["DateStart"] = pd.to_datetime(laps.get("date_start"), utc=True, errors="coerce")
+    for source, target in [
+        ("i1_speed", "SpeedI1"),
+        ("i2_speed", "SpeedI2"),
+        ("st_speed", "SpeedTrap"),
+    ]:
+        laps[target] = (
+            pd.to_numeric(raw_laps[source], errors="coerce")
+            if source in raw_laps.columns else np.nan
+        )
     laps["Compound"] = pd.NA
     laps["Stint"] = np.nan
     laps["TyreLife"] = np.nan
@@ -308,72 +317,12 @@ def load_openf1_session(year: int, event_name: str, session_name: str):
         driver_numbers={code: int(number) for number, code in driver_code.items() if pd.notna(number)},
         session_key=session_key,
         meeting_key=meeting_key,
+        circuit_image=meeting.get("circuit_image"),
         provider="OpenF1",
         _racelab_provider="OpenF1",
         _racelab_telemetry_available=True,
     )
     return session_object, laps, True
-
-
-@st.cache_data(ttl=86400, show_spinner=False)
-def openf1_lap_telemetry(
-    session_key: int, driver_number: int, date_start: str, lap_duration: float
-) -> pd.DataFrame:
-    """Retrieve car and position samples around one lap and align by timestamp."""
-    start = pd.to_datetime(date_start, utc=True, errors="coerce")
-    if pd.isna(start) or pd.isna(lap_duration):
-        return pd.DataFrame()
-
-    lower = (start - pd.Timedelta(seconds=2)).isoformat()
-    upper = (start + pd.Timedelta(seconds=float(lap_duration) + 2)).isoformat()
-    common = (
-        ("session_key", session_key),
-        ("driver_number", driver_number),
-        ("date>=", lower),
-        ("date<", upper),
-    )
-    car = openf1_get("car_data", common)
-    location = openf1_get("location", common)
-    if car.empty:
-        return pd.DataFrame()
-
-    car["date"] = pd.to_datetime(car["date"], utc=True, errors="coerce")
-    car = car.dropna(subset=["date"]).sort_values("date")
-    if not location.empty:
-        location["date"] = pd.to_datetime(location["date"], utc=True, errors="coerce")
-        location = location.dropna(subset=["date"]).sort_values("date")
-        telemetry = pd.merge_asof(
-            location,
-            car,
-            on="date",
-            direction="nearest",
-            tolerance=pd.Timedelta(milliseconds=600),
-            suffixes=("_location", ""),
-        )
-    else:
-        telemetry = car.copy()
-
-    telemetry = telemetry.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
-    telemetry = telemetry.rename(columns={
-        "speed": "Speed",
-        "throttle": "Throttle",
-        "brake": "Brake",
-        "n_gear": "nGear",
-        "rpm": "RPM",
-        "x": "X",
-        "y": "Y",
-    })
-    telemetry["Time"] = telemetry["date"] - start
-    if {"X", "Y"}.issubset(telemetry.columns):
-        dx = pd.to_numeric(telemetry["X"], errors="coerce").diff()
-        dy = pd.to_numeric(telemetry["Y"], errors="coerce").diff()
-        telemetry["Distance"] = np.hypot(dx, dy).fillna(0).cumsum()
-    elif "Speed" in telemetry:
-        dt = telemetry["Time"].dt.total_seconds().diff().fillna(0).clip(lower=0)
-        telemetry["Distance"] = (
-            pd.to_numeric(telemetry["Speed"], errors="coerce").fillna(0) / 3.6 * dt
-        ).cumsum()
-    return telemetry
 
 
 @st.cache_resource(ttl=3600, show_spinner=False)
@@ -425,33 +374,11 @@ def clean_laps(laps):
     return data
 
 def telemetry_for_lap(session, driver, lap_number=None):
+    # OpenF1's high-frequency car_data endpoint has returned HTTP 500 for
+    # this session's narrow time-window requests. Avoid repeating that
+    # failing request; use the lap-level speed checkpoints already loaded.
     if getattr(session, "_racelab_provider", "") == "OpenF1":
-        driver_laps = session.laps[session.laps["Driver"] == driver].copy()
-        driver_laps = driver_laps.dropna(subset=["LapTime"])
-        if lap_number is not None:
-            driver_laps = driver_laps[driver_laps["LapNumber"] == lap_number]
-        if driver_laps.empty:
-            return pd.DataFrame()
-        fastest = driver_laps.sort_values("LapTime").iloc[0]
-        driver_number = session.driver_numbers.get(driver)
-        if driver_number is None:
-            return pd.DataFrame()
-        try:
-            tel = openf1_lap_telemetry(
-                int(session.session_key),
-                int(driver_number),
-                fastest["DateStart"].isoformat() if pd.notna(fastest["DateStart"]) else "",
-                float(fastest["LapTime"].total_seconds()),
-            ).copy()
-        except (requests.RequestException, RuntimeError) as exc:
-            st.session_state["openf1_telemetry_error"] = str(exc)
-            return pd.DataFrame()
-        if tel.empty:
-            return tel
-        st.session_state.pop("openf1_telemetry_error", None)
-        tel["Driver"] = driver
-        tel["LapNumber"] = int(fastest["LapNumber"])
-        return tel
+        return pd.DataFrame()
 
     laps = session.laps.pick_drivers(driver).copy()
     laps = laps.dropna(subset=["LapTime"])
@@ -626,70 +553,149 @@ with m4: metric("MEAN AIR TEMP", avg_temp, date_text)
 tab_replay, tab_overview, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs(["LAP REPLAY", "RACE OVERVIEW", "TELEMETRY LAB", "TYRE STRATEGY", "ENGINEERING", "RAW DATA"])
 
 with tab_replay:
-    st.markdown("### Comparative lap-progress replay")
-    st.caption("Each marker follows the selected driver's fastest available lap. The slider synchronizes by percentage of lap distance, not by race clock; this is a lap comparison view rather than a full-field race simulation.")
-    replay_drivers = st.multiselect(
-        "Drivers in replay", drivers, default=drivers[:min(2, len(drivers))], max_selections=3, key="replay_drivers"
-    )
-    replay_progress = st.slider("Lap distance progress", 0, 100, 0, 1, key="replay_progress")
-    if st.button("LOAD LAP REPLAY", type="primary", key="load_lap_replay"):
-        st.session_state["lap_replay_enabled"] = True
-    if not st.session_state.get("lap_replay_enabled", False):
-        st.info("Choose up to three drivers, then select LOAD LAP REPLAY. Telemetry downloads only when requested.")
-    else:
-        replay_fig = go.Figure()
-        replay_rows = []
-        replay_colors = px.colors.qualitative.Bold
-        replay_count = 0
-        for replay_i, replay_driver in enumerate(replay_drivers):
-            replay_tel = telemetry_for_lap(session, replay_driver)
-            required = {"X", "Y", "Distance", "Speed"}
-            if replay_tel.empty or not required.issubset(replay_tel.columns):
-                continue
-            replay_tel = replay_tel.dropna(subset=["X", "Y", "Distance", "Speed"]).sort_values("Distance")
-            if replay_tel.empty:
-                continue
-            distance_max = float(replay_tel["Distance"].max())
-            target_distance = distance_max * replay_progress / 100.0
-            current_idx = (replay_tel["Distance"] - target_distance).abs().idxmin()
-            current_point = replay_tel.loc[current_idx]
-            line_color = replay_colors[replay_i % len(replay_colors)]
-            replay_fig.add_trace(go.Scatter(
-                x=replay_tel["X"], y=replay_tel["Y"], mode="lines",
-                name=f"{replay_driver} lap path",
-                line=dict(color=line_color, width=2), opacity=0.55,
-                hoverinfo="skip"
-            ))
-            replay_fig.add_trace(go.Scatter(
-                x=[current_point["X"]], y=[current_point["Y"]], mode="markers",
-                name=f"{replay_driver} position",
-                marker=dict(color=line_color, size=13, line=dict(color="#FFFFFF", width=1.5)),
-                hovertemplate=f"{replay_driver}<br>Speed: {current_point['Speed']:.0f} km/h<extra></extra>"
-            ))
-            replay_rows.append({
-                "Driver": replay_driver,
-                "Lap": int(current_point["LapNumber"]) if "LapNumber" in current_point else "—",
-                "Distance (m)": round(float(current_point["Distance"]), 1),
-                "Speed (km/h)": round(float(current_point["Speed"]), 1),
-                "Gear": int(current_point["nGear"]) if "nGear" in current_point and pd.notna(current_point["nGear"]) else "—",
-                "Throttle (%)": round(float(current_point["Throttle"]), 1) if "Throttle" in current_point and pd.notna(current_point["Throttle"]) else "—",
-                "Brake": int(current_point["Brake"]) if "Brake" in current_point and pd.notna(current_point["Brake"]) else "—",
-            })
-            replay_count += 1
-        if replay_count:
-            replay_fig.update_layout(
-                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
-                title=f"Track position at {replay_progress}% lap distance",
-                yaxis_scaleanchor="x", height=540,
-                xaxis_title="Local X", yaxis_title="Local Y",
-                margin=dict(l=10, r=10, t=45, b=10), legend_title=""
+    if getattr(session, "_racelab_provider", "") == "OpenF1":
+        st.markdown("### Lap progress explorer")
+        st.caption(
+            "OpenF1 provides lap timing and three speed checkpoints for this session. "
+            "The public high-frequency car-position feed is not used here, so this view "
+            "does not animate a car around the circuit."
+        )
+        replay_driver = st.selectbox("Driver", drivers, key="replay_driver_lap_view")
+        driver_laps = laps[
+            (laps["Driver"] == replay_driver) & laps["LapTime"].notna()
+        ].sort_values("LapNumber")
+        if not driver_laps.empty:
+            lap_numbers = driver_laps["LapNumber"].dropna().astype(int).tolist()
+            fastest_row = driver_laps.loc[driver_laps["LapTime"].idxmin()]
+            default_lap = int(fastest_row["LapNumber"])
+            lap_choice = st.selectbox(
+                "Lap", lap_numbers,
+                index=lap_numbers.index(default_lap) if default_lap in lap_numbers else 0,
+                key="replay_lap_choice"
             )
-            st.plotly_chart(replay_fig, use_container_width=True)
-            st.dataframe(pd.DataFrame(replay_rows), hide_index=True, use_container_width=True)
+            selected_lap = driver_laps[driver_laps["LapNumber"] == lap_choice].iloc[0]
+            progress = st.slider("Lap progress", 0, 100, 0, 1, key="lap_progress_percent")
+            st.progress(progress / 100.0, text=f"{progress}% of selected lap")
+            lap_seconds = (
+                float(selected_lap["LapTime"].total_seconds())
+                if pd.notna(selected_lap["LapTime"]) else np.nan
+            )
+            elapsed = lap_seconds * progress / 100 if pd.notna(lap_seconds) else np.nan
+            s1 = selected_lap.get("Sector1Time")
+            s2 = selected_lap.get("Sector2Time")
+            s3 = selected_lap.get("Sector3Time")
+            sector_seconds = [
+                float(v.total_seconds()) if pd.notna(v) else np.nan for v in [s1, s2, s3]
+            ]
+            checkpoint_values = [
+                selected_lap.get("SpeedI1", np.nan),
+                selected_lap.get("SpeedI2", np.nan),
+                selected_lap.get("SpeedTrap", np.nan),
+            ]
+            k1,k2,k3,k4 = st.columns(4)
+            with k1: metric("LAP TIME", fmt_time(selected_lap["LapTime"]), f"Lap {int(lap_choice)}")
+            with k2: metric("ELAPSED", f"{elapsed:.1f} s" if pd.notna(elapsed) else "—", "Based on lap progress")
+            with k3: metric("SPEED TRAP", f"{checkpoint_values[2]:.0f} km/h" if pd.notna(checkpoint_values[2]) else "—", "Recorded lap checkpoint")
+            with k4: metric("TYRE", str(selected_lap.get("Compound", "—")), f"Tyre age {selected_lap.get('TyreLife', '—')}")
+            checkpoint_frame = pd.DataFrame({
+                "Checkpoint": ["Intermediate 1", "Intermediate 2", "Speed trap"],
+                "Speed (km/h)": pd.to_numeric(pd.Series(checkpoint_values), errors="coerce"),
+                "Approximate lap position (%)": [33, 66, 100],
+            }).dropna(subset=["Speed (km/h)"])
+            if not checkpoint_frame.empty:
+                fig = px.line(
+                    checkpoint_frame, x="Approximate lap position (%)", y="Speed (km/h)",
+                    markers=True, text="Checkpoint",
+                    title="Speed at recorded lap checkpoints"
+                )
+                fig.update_traces(textposition="top center", line=dict(color="#E10600", width=3))
+                fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="#0E131D", height=330,
+                    margin=dict(l=10,r=10,t=45,b=10)
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            sectors = pd.DataFrame({
+                "Sector": ["Sector 1", "Sector 2", "Sector 3"],
+                "Time (s)": sector_seconds,
+            }).dropna()
+            if not sectors.empty:
+                fig = px.bar(
+                    sectors, x="Sector", y="Time (s)", text_auto=".3f",
+                    title="Selected lap sector split",
+                    color="Sector",
+                )
+                fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="#0E131D", showlegend=False, height=300
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            if getattr(session, "circuit_image", None):
+                st.image(session.circuit_image, caption="Circuit layout supplied by OpenF1", use_container_width=True)
         else:
-            error_message = st.session_state.get("openf1_telemetry_error")
-            if error_message:
-                st.warning(f"Telemetry could not be retrieved: {error_message}")
+            st.info("No completed laps are available for this driver in the selected session.")
+    else:
+        st.markdown("### Fastest-lap track replay")
+        st.caption("Select a driver and inspect the fastest available telemetry lap. This module uses sampled FastF1 position data.")
+        replay_drivers = st.multiselect(
+            "Drivers in replay", drivers, default=drivers[:min(2, len(drivers))],
+            max_selections=3, key="replay_drivers"
+        )
+        replay_progress = st.slider("Lap distance progress", 0, 100, 0, 1, key="replay_progress")
+        if st.button("LOAD LAP REPLAY", type="primary", key="load_lap_replay"):
+            st.session_state["lap_replay_enabled"] = True
+        if not st.session_state.get("lap_replay_enabled", False):
+            st.info("Choose up to three drivers, then select LOAD LAP REPLAY.")
+        else:
+            replay_fig = go.Figure()
+            replay_rows = []
+            replay_colors = px.colors.qualitative.Bold
+            replay_count = 0
+            for replay_i, replay_driver in enumerate(replay_drivers):
+                replay_tel = telemetry_for_lap(session, replay_driver)
+                required = {"X", "Y", "Distance", "Speed"}
+                if replay_tel.empty or not required.issubset(replay_tel.columns):
+                    continue
+                replay_tel = replay_tel.dropna(subset=["X", "Y", "Distance", "Speed"]).sort_values("Distance")
+                if replay_tel.empty:
+                    continue
+                distance_max = float(replay_tel["Distance"].max())
+                target_distance = distance_max * replay_progress / 100.0
+                current_idx = (replay_tel["Distance"] - target_distance).abs().idxmin()
+                current_point = replay_tel.loc[current_idx]
+                line_color = replay_colors[replay_i % len(replay_colors)]
+                replay_fig.add_trace(go.Scatter(
+                    x=replay_tel["X"], y=replay_tel["Y"], mode="lines",
+                    name=f"{replay_driver} lap path",
+                    line=dict(color=line_color, width=2), opacity=0.55,
+                    hoverinfo="skip"
+                ))
+                replay_fig.add_trace(go.Scatter(
+                    x=[current_point["X"]], y=[current_point["Y"]], mode="markers",
+                    name=f"{replay_driver} position",
+                    marker=dict(color=line_color, size=13, line=dict(color="#FFFFFF", width=1.5)),
+                    hovertemplate=f"{replay_driver}<br>Speed: {current_point['Speed']:.0f} km/h<extra></extra>"
+                ))
+                replay_rows.append({
+                    "Driver": replay_driver,
+                    "Lap": int(current_point["LapNumber"]) if "LapNumber" in current_point else "—",
+                    "Distance (m)": round(float(current_point["Distance"]), 1),
+                    "Speed (km/h)": round(float(current_point["Speed"]), 1),
+                    "Gear": int(current_point["nGear"]) if "nGear" in current_point and pd.notna(current_point["nGear"]) else "—",
+                    "Throttle (%)": round(float(current_point["Throttle"]), 1) if "Throttle" in current_point and pd.notna(current_point["Throttle"]) else "—",
+                    "Brake": int(current_point["Brake"]) if "Brake" in current_point and pd.notna(current_point["Brake"]) else "—",
+                })
+                replay_count += 1
+            if replay_count:
+                replay_fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
+                    title=f"Track position at {replay_progress}% lap distance",
+                    yaxis_scaleanchor="x", height=540,
+                    xaxis_title="Local X", yaxis_title="Local Y",
+                    margin=dict(l=10, r=10, t=45, b=10), legend_title=""
+                )
+                st.plotly_chart(replay_fig, use_container_width=True)
+                st.dataframe(pd.DataFrame(replay_rows), hide_index=True, use_container_width=True)
             else:
                 st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
 
@@ -730,48 +736,109 @@ with tab_overview:
         st.plotly_chart(fig, use_container_width=True)
 
 with tab_telemetry:
-    st.markdown("### Driver telemetry comparison")
-    t1,t2 = st.columns(2)
-    with t1: driver_a = st.selectbox("Driver A", drivers, index=0, key="tel_a")
-    with t2: driver_b = st.selectbox("Driver B", drivers, index=min(1,len(drivers)-1), key="tel_b")
-    if st.button("LOAD DRIVER COMPARISON", type="primary", key="load_driver_comparison"):
-        st.session_state["driver_comparison_enabled"] = True
-    if st.session_state.get("driver_comparison_enabled", False):
-        tel_a = telemetry_for_lap(session, driver_a)
-        tel_b = telemetry_for_lap(session, driver_b)
-    else:
-        tel_a, tel_b = pd.DataFrame(), pd.DataFrame()
-        st.info("Choose two drivers, then select LOAD DRIVER COMPARISON to retrieve telemetry.")
-    if not tel_a.empty and not tel_b.empty:
-        ta,tb = add_speed_accel(tel_a), add_speed_accel(tel_b)
-        if "Distance" in ta and "Speed" in ta:
-            fig = go.Figure()
-            fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Speed"],name=f"{driver_a} speed",line=dict(color="#E10600",width=2.5)))
-            fig.add_trace(go.Scatter(x=tb["Distance"],y=tb["Speed"],name=f"{driver_b} speed",line=dict(color="#00A1E8",width=2.5)))
-            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
-                              title="Speed vs distance · fastest available lap",xaxis_title="Distance (m)",yaxis_title="Speed (km/h)",
-                              height=400,margin=dict(l=10,r=10,t=45,b=10),legend_title="")
-            st.plotly_chart(fig,use_container_width=True)
-        if "Distance" in ta and "Throttle" in ta and "Throttle" in tb:
-            fig=go.Figure()
-            fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Throttle"],name=driver_a,line=dict(color="#E10600",width=2)))
-            fig.add_trace(go.Scatter(x=tb["Distance"],y=tb["Throttle"],name=driver_b,line=dict(color="#00A1E8",width=2)))
-            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
-                              title="Throttle application vs distance",xaxis_title="Distance (m)",yaxis_title="Throttle (%)",
-                              height=330,margin=dict(l=10,r=10,t=45,b=10),yaxis_range=[0,105])
-            st.plotly_chart(fig,use_container_width=True)
-        if "Distance" in ta and "Brake" in ta:
-            fig=go.Figure()
-            fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Brake"],name=f"{driver_a} brake",fill="tozeroy",line=dict(color="#FF8700")))
-            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
-                              title=f"Braking trace · {driver_a}",xaxis_title="Distance (m)",yaxis_title="Brake input",
-                              height=280,margin=dict(l=10,r=10,t=45,b=10))
-            st.plotly_chart(fig,use_container_width=True)
-    else:
-        error_message = st.session_state.get("openf1_telemetry_error")
-        if error_message:
-            st.warning(f"Telemetry could not be retrieved: {error_message}")
+    if getattr(session, "_racelab_provider", "") == "OpenF1":
+        st.markdown("### Driver lap-performance comparison")
+        st.caption(
+            "The OpenF1 session provides lap-level intermediate and speed-trap speeds. "
+            "These are checkpoint measurements, not continuous speed, throttle, brake or gear telemetry."
+        )
+        t1,t2 = st.columns(2)
+        with t1: driver_a = st.selectbox("Driver A", drivers, index=0, key="tel_a")
+        with t2: driver_b = st.selectbox("Driver B", drivers, index=min(1,len(drivers)-1), key="tel_b")
+        if st.button("LOAD DRIVER COMPARISON", type="primary", key="load_driver_comparison"):
+            st.session_state["driver_comparison_enabled"] = True
+        if st.session_state.get("driver_comparison_enabled", False):
+            selected_laps = laps[
+                (laps["Driver"].isin([driver_a, driver_b])) & laps["LapTimeSeconds"].notna()
+            ].copy()
+            speed_columns = [c for c in ["SpeedI1", "SpeedI2", "SpeedTrap"] if c in selected_laps]
+            if speed_columns and selected_laps[speed_columns].notna().any().any():
+                checkpoint_names = {
+                    "SpeedI1": "Intermediate 1",
+                    "SpeedI2": "Intermediate 2",
+                    "SpeedTrap": "Speed trap",
+                }
+                chart_data = selected_laps.melt(
+                    id_vars=["Driver", "LapNumber"],
+                    value_vars=speed_columns,
+                    var_name="Checkpoint",
+                    value_name="Speed (km/h)",
+                ).dropna(subset=["Speed (km/h)"])
+                chart_data["Checkpoint"] = chart_data["Checkpoint"].map(checkpoint_names)
+                fig = px.line(
+                    chart_data, x="LapNumber", y="Speed (km/h)",
+                    color="Driver", line_dash="Checkpoint", markers=True,
+                    title="Speed at lap checkpoints by lap",
+                )
+                fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="#0E131D", height=420,
+                    xaxis_title="Lap", yaxis_title="Speed (km/h)",
+                    margin=dict(l=10,r=10,t=45,b=10)
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                st.info("Speed checkpoint values are not available for these drivers in this session.")
+            pace_data = selected_laps[["Driver","LapNumber","LapTimeSeconds"]].dropna()
+            if not pace_data.empty:
+                fig = px.line(
+                    pace_data, x="LapNumber", y="LapTimeSeconds", color="Driver",
+                    markers=True, title="Lap-time comparison",
+                    labels={"LapNumber":"Lap","LapTimeSeconds":"Lap time (s)"},
+                )
+                fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="#0E131D", height=350,
+                    margin=dict(l=10,r=10,t=45,b=10)
+                )
+                st.plotly_chart(fig, use_container_width=True)
+                st.dataframe(
+                    pace_data.groupby("Driver")["LapTimeSeconds"].agg(
+                        Laps="count", Best="min", Average="mean", Median="median"
+                    ).round(3).reset_index(),
+                    hide_index=True, use_container_width=True
+                )
         else:
+            st.info("Choose two drivers, then select LOAD DRIVER COMPARISON.")
+    else:
+        st.markdown("### Driver telemetry comparison")
+        t1,t2 = st.columns(2)
+        with t1: driver_a = st.selectbox("Driver A", drivers, index=0, key="tel_a")
+        with t2: driver_b = st.selectbox("Driver B", drivers, index=min(1,len(drivers)-1), key="tel_b")
+        if st.button("LOAD DRIVER COMPARISON", type="primary", key="load_driver_comparison"):
+            st.session_state["driver_comparison_enabled"] = True
+        if st.session_state.get("driver_comparison_enabled", False):
+            tel_a = telemetry_for_lap(session, driver_a)
+            tel_b = telemetry_for_lap(session, driver_b)
+        else:
+            tel_a, tel_b = pd.DataFrame(), pd.DataFrame()
+            st.info("Choose two drivers, then select LOAD DRIVER COMPARISON to retrieve telemetry.")
+        if not tel_a.empty and not tel_b.empty:
+            ta,tb = add_speed_accel(tel_a), add_speed_accel(tel_b)
+            if "Distance" in ta and "Speed" in ta:
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Speed"],name=f"{driver_a} speed",line=dict(color="#E10600",width=2.5)))
+                fig.add_trace(go.Scatter(x=tb["Distance"],y=tb["Speed"],name=f"{driver_b} speed",line=dict(color="#00A1E8",width=2.5)))
+                fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                                  title="Speed vs distance · fastest available lap",xaxis_title="Distance (m)",yaxis_title="Speed (km/h)",
+                                  height=400,margin=dict(l=10,r=10,t=45,b=10),legend_title="")
+                st.plotly_chart(fig,use_container_width=True)
+            if "Distance" in ta and "Throttle" in ta and "Throttle" in tb:
+                fig=go.Figure()
+                fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Throttle"],name=driver_a,line=dict(color="#E10600",width=2)))
+                fig.add_trace(go.Scatter(x=tb["Distance"],y=tb["Throttle"],name=driver_b,line=dict(color="#00A1E8",width=2)))
+                fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                                  title="Throttle application vs distance",xaxis_title="Distance (m)",yaxis_title="Throttle (%)",
+                                  height=330,margin=dict(l=10,r=10,t=45,b=10),yaxis_range=[0,105])
+                st.plotly_chart(fig,use_container_width=True)
+            if "Distance" in ta and "Brake" in ta:
+                fig=go.Figure()
+                fig.add_trace(go.Scatter(x=ta["Distance"],y=ta["Brake"],name=f"{driver_a} brake",fill="tozeroy",line=dict(color="#FF8700")))
+                fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                                  title=f"Braking trace · {driver_a}",xaxis_title="Distance (m)",yaxis_title="Brake input",
+                                  height=280,margin=dict(l=10,r=10,t=45,b=10))
+                st.plotly_chart(fig,use_container_width=True)
+        elif st.session_state.get("driver_comparison_enabled", False):
             st.info("Telemetry is not available for one or both selected drivers.")
 
 with tab_tyre:
@@ -797,45 +864,111 @@ with tab_tyre:
 with tab_engineering:
     st.markdown("### Vehicle dynamics & performance engineering")
     selected = st.selectbox("Select driver for engineering analysis",drivers,key="eng_driver")
-    if st.button("LOAD ENGINEERING DATA", type="primary", key="load_engineering_data"):
-        st.session_state["engineering_data_enabled"] = True
-    tel = telemetry_for_lap(session, selected) if st.session_state.get("engineering_data_enabled", False) else pd.DataFrame()
-    if not st.session_state.get("engineering_data_enabled", False):
-        st.info("Select a driver, then select LOAD ENGINEERING DATA to retrieve telemetry.")
-    if not tel.empty:
-        eng = add_speed_accel(tel)
-        a,b,c = st.columns(3)
-        if "Speed" in eng:
-            with a: metric("MAXIMUM SPEED",f"{eng['Speed'].max():.0f} km/h","Fastest-lap telemetry")
-            with b: metric("MINIMUM SPEED",f"{eng['Speed'].min():.0f} km/h","Fastest-lap telemetry")
-        if "Longitudinal Accel (m/s²)" in eng:
-            valid_acc = eng["Longitudinal Accel (m/s²)"].replace([np.inf,-np.inf],np.nan).dropna()
-            with c: metric("PEAK |LONG. ACCEL|",f"{valid_acc.abs().max():.2f} m/s²" if not valid_acc.empty else "—","Estimated from speed derivative")
-            if "Distance" in eng:
-                fig=px.line(eng,x="Distance",y="Longitudinal Accel (m/s²)",title="Estimated longitudinal acceleration vs distance")
-                fig.add_hline(y=0,line_dash="dash",line_color="#8992A3")
-                fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
-                                  xaxis_title="Distance (m)",yaxis_title="Acceleration (m/s²)",height=350)
-                st.plotly_chart(fig,use_container_width=True)
-        st.markdown("**Interpretation notes**")
-        st.caption("Positive longitudinal acceleration indicates acceleration; negative values indicate deceleration. The derivative is a telemetry-based estimate and can be noisy because of sampling, resampling and GPS/speed measurement. It is not a direct measurement of tyre force or vehicle longitudinal acceleration from an IMU.")
-        if "X" in eng and "Y" in eng:
-            fig=go.Figure()
-            fig.add_trace(go.Scatter(x=eng["X"],y=eng["Y"],mode="lines",line=dict(color="#E10600",width=4),name="Lap path"))
-            fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
-                              title="Circuit path from telemetry",yaxis_scaleanchor="x",height=450,
-                              xaxis_title="Local X",yaxis_title="Local Y",margin=dict(l=10,r=10,t=45,b=10))
-            st.plotly_chart(fig,use_container_width=True)
-    else:
-        error_message = st.session_state.get("openf1_telemetry_error")
-        if error_message:
-            st.warning(f"Telemetry could not be retrieved: {error_message}")
+    if getattr(session, "_racelab_provider", "") == "OpenF1":
+        st.caption(
+            "Analysis uses lap-level speed checkpoints and timing from OpenF1. "
+            "Continuous car telemetry is not available from the current endpoint response, "
+            "so acceleration and braking-force calculations are intentionally omitted."
+        )
+        if st.button("LOAD ENGINEERING DATA", type="primary", key="load_engineering_data"):
+            st.session_state["engineering_data_enabled"] = True
+        if st.session_state.get("engineering_data_enabled", False):
+            eng_laps = laps[
+                (laps["Driver"] == selected) & laps["LapTimeSeconds"].notna()
+            ].sort_values("LapNumber").copy()
+            if not eng_laps.empty:
+                best_lap = eng_laps["LapTimeSeconds"].min()
+                best_speed = eng_laps["SpeedTrap"].max() if "SpeedTrap" in eng_laps else np.nan
+                avg_lap = eng_laps["LapTimeSeconds"].mean()
+                q1,q2,q3 = st.columns(3)
+                with q1: metric("BEST LAP", f"{best_lap:.3f} s", selected)
+                with q2: metric("AVERAGE LAP", f"{avg_lap:.3f} s", f"{len(eng_laps)} completed laps")
+                with q3: metric("MAX SPEED TRAP", f"{best_speed:.0f} km/h" if pd.notna(best_speed) else "—", "Fastest recorded checkpoint")
+                checkpoint_cols = [c for c in ["SpeedI1","SpeedI2","SpeedTrap"] if c in eng_laps and eng_laps[c].notna().any()]
+                if checkpoint_cols:
+                    checkpoint_long = eng_laps.melt(
+                        id_vars=["LapNumber"], value_vars=checkpoint_cols,
+                        var_name="Checkpoint", value_name="Speed (km/h)"
+                    ).dropna(subset=["Speed (km/h)"])
+                    checkpoint_names = {
+                        "SpeedI1":"Intermediate 1",
+                        "SpeedI2":"Intermediate 2",
+                        "SpeedTrap":"Speed trap",
+                    }
+                    checkpoint_long["Checkpoint"] = checkpoint_long["Checkpoint"].map(checkpoint_names)
+                    fig = px.line(
+                        checkpoint_long, x="LapNumber", y="Speed (km/h)",
+                        color="Checkpoint", markers=True,
+                        title=f"{selected} · speed checkpoint progression",
+                    )
+                    fig.update_layout(
+                        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                        plot_bgcolor="#0E131D", height=390,
+                        xaxis_title="Lap", yaxis_title="Speed (km/h)",
+                        margin=dict(l=10,r=10,t=45,b=10)
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+                eng_laps["Delta to best (s)"] = eng_laps["LapTimeSeconds"] - best_lap
+                eng_laps["3-lap rolling pace (s)"] = eng_laps["LapTimeSeconds"].rolling(3, min_periods=1).mean()
+                fig = px.line(
+                    eng_laps, x="LapNumber", y=["LapTimeSeconds","3-lap rolling pace (s)"],
+                    title=f"{selected} · lap pace and 3-lap rolling average",
+                )
+                fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="#0E131D", height=360,
+                    xaxis_title="Lap", yaxis_title="Time (s)",
+                    margin=dict(l=10,r=10,t=45,b=10)
+                )
+                st.plotly_chart(fig, use_container_width=True)
+                st.dataframe(
+                    eng_laps[[
+                        c for c in ["LapNumber","LapTimeSeconds","Sector1TimeSeconds","Sector2TimeSeconds",
+                                    "Sector3TimeSeconds","SpeedI1","SpeedI2","SpeedTrap","Compound","TyreLife",
+                                    "Delta to best (s)","3-lap rolling pace (s)"] if c in eng_laps
+                    ]].round(3),
+                    hide_index=True, use_container_width=True
+                )
+            else:
+                st.info("No completed lap or speed checkpoint data is available for this driver.")
         else:
+            st.info("Select a driver, then select LOAD ENGINEERING DATA.")
+    else:
+        if st.button("LOAD ENGINEERING DATA", type="primary", key="load_engineering_data"):
+            st.session_state["engineering_data_enabled"] = True
+        tel = telemetry_for_lap(session, selected) if st.session_state.get("engineering_data_enabled", False) else pd.DataFrame()
+        if not st.session_state.get("engineering_data_enabled", False):
+            st.info("Select a driver, then select LOAD ENGINEERING DATA to retrieve telemetry.")
+        if not tel.empty:
+            eng = add_speed_accel(tel)
+            a,b,c = st.columns(3)
+            if "Speed" in eng:
+                with a: metric("MAXIMUM SPEED",f"{eng['Speed'].max():.0f} km/h","Fastest-lap telemetry")
+                with b: metric("MINIMUM SPEED",f"{eng['Speed'].min():.0f} km/h","Fastest-lap telemetry")
+            if "Longitudinal Accel (m/s²)" in eng:
+                valid_acc = eng["Longitudinal Accel (m/s²)"].replace([np.inf,-np.inf],np.nan).dropna()
+                with c: metric("PEAK |LONG. ACCEL|",f"{valid_acc.abs().max():.2f} m/s²" if not valid_acc.empty else "—","Estimated from speed derivative")
+                if "Distance" in eng:
+                    fig=px.line(eng,x="Distance",y="Longitudinal Accel (m/s²)",title="Estimated longitudinal acceleration vs distance")
+                    fig.add_hline(y=0,line_dash="dash",line_color="#8992A3")
+                    fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                                      xaxis_title="Distance (m)",yaxis_title="Acceleration (m/s²)",height=350)
+                    st.plotly_chart(fig,use_container_width=True)
+            st.markdown("**Interpretation notes**")
+            st.caption("Positive longitudinal acceleration indicates acceleration; negative values indicate deceleration. The derivative is a telemetry-based estimate and can be noisy because of sampling, resampling and GPS/speed measurement. It is not a direct measurement of tyre force or vehicle longitudinal acceleration from an IMU.")
+            if "X" in eng and "Y" in eng:
+                fig=go.Figure()
+                fig.add_trace(go.Scatter(x=eng["X"],y=eng["Y"],mode="lines",line=dict(color="#E10600",width=4),name="Lap path"))
+                fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#0E131D",
+                                  title="Circuit path from telemetry",yaxis_scaleanchor="x",height=450,
+                                  xaxis_title="Local X",yaxis_title="Local Y",margin=dict(l=10,r=10,t=45,b=10))
+                st.plotly_chart(fig,use_container_width=True)
+        elif st.session_state.get("engineering_data_enabled", False):
             st.info("No usable telemetry was returned for this driver.")
 
 with tab_data:
     st.markdown("### Session lap data")
-    available_cols=[c for c in ["Driver","Team","LapNumber","LapTime","Sector1Time","Sector2Time","Sector3Time","Compound","TyreLife","FreshTyre","Stint","PitInTime","PitOutTime"] if c in laps]
+    available_cols=[c for c in ["Driver","Team","LapNumber","LapTime","Sector1Time","Sector2Time","Sector3Time","SpeedI1","SpeedI2","SpeedTrap","Compound","TyreLife","FreshTyre","Stint","PitInTime","PitOutTime"] if c in laps]
     search_driver=st.multiselect("Filter drivers",drivers,default=drivers[:min(5,len(drivers))])
     filtered=laps[laps["Driver"].isin(search_driver)][available_cols]
     st.dataframe(filtered,hide_index=True,use_container_width=True,height=470)
