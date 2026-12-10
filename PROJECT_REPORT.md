@@ -17,7 +17,7 @@ To develop a web application for exploring Formula 1 session performance and dem
 1. Retrieve historical session, lap, weather and lap-level checkpoint-speed data through OpenF1 (2023 onwards); use FastF1 for earlier sessions where authenticated telemetry is available.
 2. Present session classification, lap-time progression and sector comparisons.
 3. Compare selected drivers using speed, throttle and brake traces.
-4. Visualise a track path and provide a scrub-able comparative fastest-lap view.
+4. Visualise a track path and provide an animated, driver-labelled lap replay with Play/Pause controls and a timeline scrubber.
 5. Summarise tyre compounds and stints.
 6. Estimate longitudinal acceleration from speed and time data, while explaining measurement limitations.
 7. Provide filtered lap data for export and further analysis.
@@ -77,7 +77,7 @@ Lap records are grouped by driver, stint and compound. The application reports s
 
 ## 8. Main application modules
 
-- **Lap Progress Explorer:** Lap selection, sector progress, checkpoint-speed readings and a static circuit image. It does not animate vehicle positions for OpenF1 sessions.
+- **Lap Replay:** Retrieves one selected driver's recorded OpenF1 location samples for a chosen lap and animates a team-coloured, driver-labelled marker along the recorded path. Plotly provides Play/Pause and timeline controls. The animation is not a live feed or full-field synchronized replay.
 - **Race Overview:** Lap-time progression, session classification and best sector-time comparisons.
 - **Driver Comparison:** Lap-time, sector-time, intermediate-speed and speed-trap comparisons. Continuous speed/throttle/brake/gear traces are available only for FastF1 sessions where authenticated telemetry can be loaded.
 - **Tyre Strategy:** Compound and stint summaries with lap-time scatter plots.
@@ -87,7 +87,7 @@ Lap records are grouped by driver, stint and compound. The application reports s
 ## 9. Limitations
 
 - OpenF1 is an independent, unofficial API. Its free historical coverage begins in 2023 and is subject to documented limits of 3 requests per second and 30 requests per minute; F1 RaceLab reserves headroom below that published limit.
-- OpenF1's lap endpoint provides intermediate and speed-trap checkpoint speeds, not continuous car telemetry. High-frequency car/location endpoints are not used by the public dashboard after the selected session produced an HTTP 500 response.
+- OpenF1's lap endpoint provides intermediate and speed-trap checkpoint speeds, not continuous car telemetry. The public dashboard avoids the failing high-frequency `car_data` endpoint; the separate `location` endpoint is requested only for one selected driver's chosen lap to animate approximate recorded positions.
 - FastF1 access to pre-2023 archive data requires an active F1 TV Access, Pro or Premium subscription.
 - Data availability and fields vary by season and session.
 - OpenF1 track-location samples are approximate and sampled at about 3.7 Hz; they do not provide precise GPS or lateral-position information.
@@ -107,7 +107,7 @@ Lap records are grouped by driver, stint and compound. The application reports s
 
 ## 11. References
 
-- [OpenF1 API documentation](https://openf1.org/docs/)
+- [OpenF1 API documentation](https://openf1.org/docs/) — location endpoint, sampled position data, and historical-data access
 - [FastF1 documentation](https://docs.fastf1.dev/)
 - [FastF1 account authentication](https://docs.fastf1.dev/api_reference/accounts_auth.html)
 - [Streamlit Community Cloud documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud)
