@@ -5,6 +5,7 @@ A web dashboard extension for the original [F1 Race Replay](https://github.com/I
 ## Web application features
 
 - Season, Grand Prix and session selection
+- Comparative lap-progress replay with a track map and distance-progress scrubber
 - Lap-time progression, classification and sector comparisons
 - Driver telemetry comparison: speed, throttle and brake
 - Tyre compound, stint and lap-time analysis
