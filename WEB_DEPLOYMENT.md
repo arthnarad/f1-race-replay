@@ -51,6 +51,11 @@ OpenF1 is an independent, unofficial data service. Its free tier documents limit
 
 The app uses FastF1 for pre-2023 seasons. Current FastF1 archive access requires an active F1 TV Access, Pro or Premium subscription. For a private Streamlit deployment, credentials can be added under **App settings → Secrets** using `F1_USERNAME` and `F1_PASSWORD`. Do not commit credentials to GitHub or expose a public app authenticated with a personal subscription. See the [FastF1 authentication guide](https://docs.fastf1.dev/api_reference/accounts_auth.html).
 
+
+### API request limits and telemetry loading
+
+OpenF1's free historical API tier documents limits of 3 requests per second and 30 requests per minute. F1 RaceLab spaces uncached requests, applies a conservative local rolling-minute budget, and loads telemetry only when a user selects the relevant module's **Load** button. This is important because Streamlit reruns the script and renders the contents of all tabs, including tabs that are not currently visible. If a request is denied, the dashboard reports the HTTP/API reason and preserves the lap timing views. After a rate-limit notice, wait about one minute before retrying. See [OpenF1 rate limits](https://openf1.org/).
+
 ### Engineering-data limitations
 
 Longitudinal acceleration is estimated by differentiating speed (converted from km/h to m/s) with respect to telemetry time. It is sensitive to sampling and measurement noise; treat it as an educational estimate, not a direct instrumented vehicle measurement. A circuit path is reconstructed from sampled telemetry coordinates; it is not a surveyed track map. The comparative lap-progress replay uses the fastest lap for each selected driver and normalises by lap distance; it is not a shared-clock race simulation.
