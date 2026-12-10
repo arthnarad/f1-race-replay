@@ -6,7 +6,8 @@ A web dashboard extension for the original [F1 Race Replay](https://github.com/I
 
 - Season, Grand Prix and session selection
 - OpenF1 historical-data support for 2023 onwards; FastF1 for earlier sessions
-- Lap progress explorer with per-lap sector splits, checkpoint speeds and circuit image
+- Animated lap replay: a team-coloured, driver-labelled car marker moves along recorded OpenF1 location samples, with Play/Pause controls and a progress timeline
+- Lap timing, sector splits, checkpoint speeds and circuit image
 - Lap-time progression, classification and sector comparisons
 - Driver comparison using lap times, sector times and OpenF1 intermediate/speed-trap checkpoints
 - Continuous speed, throttle, brake and gear traces for pre-2023 sessions where FastF1 telemetry is available
@@ -46,7 +47,9 @@ The app dependencies are declared in `web/requirements.txt`. Streamlit Community
 
 The web app uses the [OpenF1 API](https://openf1.org/docs/) for historical sessions from 2023 onwards. Its historical endpoints are free and do not require an API key or subscription. The adapter retrieves meeting/session metadata, lap and sector timing, driver information, session results, tyre stints, weather, and lap-level speed at two intermediate points and the speed trap.
 
-The current OpenF1 high-frequency `car_data` request returned HTTP 500 for the selected session. To avoid repeated failures, the public 2023+ dashboard does not call the high-volume `car_data` or `location` endpoints. It uses the stable lap-level speed checkpoints instead. These readings are not continuous speed traces and do not provide throttle, brake, gear or precise moving car positions. The Lap Progress Explorer therefore displays lap timing, sector progress and a static circuit image rather than claiming to animate the car around the circuit.
+The current OpenF1 high-frequency `car_data` request returned HTTP 500 for the selected session. The dashboard does not call `car_data` for OpenF1 sessions. For the requested lap animation, it uses the separate `location` endpoint, which returns approximate recorded X/Y coordinates at about 3.7 Hz. The app fetches one selected driver's chosen lap only after the user presses **LOAD CAR POSITION DATA**, caches the result, and uses Plotly frames for Play/Pause animation and timeline scrubbing. The driver's name and team colour are attached to the moving marker.
+
+The location feed is approximate, has no lateral-position detail, and its coordinate origin is arbitrary. The animation follows the recorded points and is not a live feed, a precise GPS reconstruction, or a synchronised full-field race replay. Lap-level speed checkpoints remain separate from continuous speed/throttle/brake telemetry.
 
 OpenF1 is an independent, unofficial data service. Its free tier documents limits of 3 requests per second and 30 requests per minute. The app caches historical responses and spaces uncached requests to reduce rate-limit errors. The API's location samples are approximately 3.7 Hz and are intended for estimating progress around the circuit, not precise GPS or lateral-placement analysis. Some endpoints or fields may be missing for individual sessions.
 
@@ -61,7 +64,7 @@ OpenF1's free historical API tier documents limits of 3 requests per second and 
 
 ### Engineering-data limitations
 
-For 2023+ OpenF1 sessions, no longitudinal acceleration is calculated because the available data is lap-level checkpoint speed, not a continuous speed-time trace. For pre-2023 FastF1 sessions, where continuous telemetry is available, the app estimates longitudinal acceleration by differentiating speed (converted from km/h to m/s) with respect to telemetry time. This estimate is sensitive to sampling and measurement noise and is not a direct IMU measurement.
+For 2023+ OpenF1 sessions, no longitudinal acceleration is calculated because the public dashboard uses lap-level speed checkpoints and a separate position feed, not a continuous speed-time trace. For pre-2023 FastF1 sessions, where continuous telemetry is available, the app estimates longitudinal acceleration by differentiating speed (converted from km/h to m/s) with respect to telemetry time. This estimate is sensitive to sampling and measurement noise and is not a direct IMU measurement.
 
 ## Academic project framing
 
