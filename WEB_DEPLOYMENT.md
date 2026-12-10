@@ -6,9 +6,10 @@ A web dashboard extension for the original [F1 Race Replay](https://github.com/I
 
 - Season, Grand Prix and session selection
 - OpenF1 historical-data support for 2023 onwards; FastF1 for earlier sessions
-- Comparative lap-progress replay with a track map and distance-progress scrubber
+- Lap progress explorer with per-lap sector splits, checkpoint speeds and circuit image
 - Lap-time progression, classification and sector comparisons
-- Driver telemetry comparison: speed, throttle and brake
+- Driver comparison using lap times, sector times and OpenF1 intermediate/speed-trap checkpoints
+- Continuous speed, throttle, brake and gear traces for pre-2023 sessions where FastF1 telemetry is available
 - Tyre compound, stint and lap-time analysis
 - Engineering views with estimated longitudinal acceleration and circuit path
 - Filterable session lap data with CSV export
@@ -43,7 +44,9 @@ The app dependencies are declared in `web/requirements.txt`. Streamlit Community
 
 ### 2023 onwards: OpenF1
 
-The web app uses the [OpenF1 API](https://openf1.org/docs/) for historical sessions from 2023 onwards. Its historical endpoints are free and do not require an API key or subscription. The adapter retrieves meeting/session metadata, lap and sector timing, driver information, session results, tyre stints, weather, car telemetry and approximate track coordinates.
+The web app uses the [OpenF1 API](https://openf1.org/docs/) for historical sessions from 2023 onwards. Its historical endpoints are free and do not require an API key or subscription. The adapter retrieves meeting/session metadata, lap and sector timing, driver information, session results, tyre stints, weather, and lap-level speed at two intermediate points and the speed trap.
+
+The current OpenF1 high-frequency `car_data` request returned HTTP 500 for the selected session. To avoid repeated failures, the public 2023+ dashboard does not call the high-volume `car_data` or `location` endpoints. It uses the stable lap-level speed checkpoints instead. These readings are not continuous speed traces and do not provide throttle, brake, gear or precise moving car positions. The Lap Progress Explorer therefore displays lap timing, sector progress and a static circuit image rather than claiming to animate the car around the circuit.
 
 OpenF1 is an independent, unofficial data service. Its free tier documents limits of 3 requests per second and 30 requests per minute. The app caches historical responses and spaces uncached requests to reduce rate-limit errors. The API's location samples are approximately 3.7 Hz and are intended for estimating progress around the circuit, not precise GPS or lateral-placement analysis. Some endpoints or fields may be missing for individual sessions.
 
@@ -58,7 +61,7 @@ OpenF1's free historical API tier documents limits of 3 requests per second and 
 
 ### Engineering-data limitations
 
-Longitudinal acceleration is estimated by differentiating speed (converted from km/h to m/s) with respect to telemetry time. It is sensitive to sampling and measurement noise; treat it as an educational estimate, not a direct instrumented vehicle measurement. A circuit path is reconstructed from sampled telemetry coordinates; it is not a surveyed track map. The comparative lap-progress replay uses the fastest lap for each selected driver and normalises by lap distance; it is not a shared-clock race simulation.
+For 2023+ OpenF1 sessions, no longitudinal acceleration is calculated because the available data is lap-level checkpoint speed, not a continuous speed-time trace. For pre-2023 FastF1 sessions, where continuous telemetry is available, the app estimates longitudinal acceleration by differentiating speed (converted from km/h to m/s) with respect to telemetry time. This estimate is sensitive to sampling and measurement noise and is not a direct IMU measurement.
 
 ## Academic project framing
 
