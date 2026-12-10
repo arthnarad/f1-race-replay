@@ -81,7 +81,7 @@ st.markdown("""
 <div class="hero">
   <div class="eyebrow">Motorsport data • telemetry • performance engineering</div>
   <h1>F1 RACE<span style="color:#E10600">LAB</span></h1>
-  <p>A race analysis and engineering workspace powered by FastF1. Explore session timing, compare drivers, and inspect on-track vehicle performance.</p>
+  <p>A race analysis and engineering workspace powered by OpenF1 and FastF1. Explore session timing, compare drivers, and inspect on-track vehicle performance.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -362,6 +362,29 @@ def clean_laps(laps):
     return data
 
 def telemetry_for_lap(session, driver, lap_number=None):
+    if getattr(session, "_racelab_provider", "") == "OpenF1":
+        driver_laps = session.laps[session.laps["Driver"] == driver].copy()
+        driver_laps = driver_laps.dropna(subset=["LapTime"])
+        if lap_number is not None:
+            driver_laps = driver_laps[driver_laps["LapNumber"] == lap_number]
+        if driver_laps.empty:
+            return pd.DataFrame()
+        fastest = driver_laps.sort_values("LapTime").iloc[0]
+        driver_number = session.driver_numbers.get(driver)
+        if driver_number is None:
+            return pd.DataFrame()
+        tel = openf1_lap_telemetry(
+            int(session.session_key),
+            int(driver_number),
+            fastest["DateStart"].isoformat() if pd.notna(fastest["DateStart"]) else "",
+            float(fastest["LapTime"].total_seconds()),
+        ).copy()
+        if tel.empty:
+            return tel
+        tel["Driver"] = driver
+        tel["LapNumber"] = int(fastest["LapNumber"])
+        return tel
+
     laps = session.laps.pick_drivers(driver).copy()
     laps = laps.dropna(subset=["LapTime"])
     if lap_number is not None:
@@ -423,13 +446,22 @@ with st.sidebar:
         st.error(f"Could not load the season schedule: {exc}")
         st.stop()
     st.markdown("---")
-    st.caption("Data is loaded from FastF1 and cached for faster repeat access.")
+    if int(year) >= 2023:
+        st.caption("Data source: OpenF1 historical archive · free access · 2023 onwards")
+    else:
+        st.caption("Data source: FastF1 archive · pre-2023 historical sessions require F1 TV authentication")
     load_clicked = st.button("LOAD SESSION", type="primary", use_container_width=True)
 
 st.markdown(f'<div class="section-kicker">{year} season / round {round_no:02d}</div>', unsafe_allow_html=True)
 st.subheader(f"{event_row.get('EventName', 'Grand Prix')}  ·  {session_code}")
 if load_clicked:
-    st.session_state["requested_session"] = (int(year), int(round_no), session_code)
+    st.session_state["requested_session"] = (
+        int(year),
+        int(round_no),
+        session_code,
+        str(event_row.get("EventName", "Grand Prix")),
+        str(display_names.get(session_code, session_code)),
+    )
 
 session_key = st.session_state.get("requested_session")
 if not session_key:
@@ -441,17 +473,27 @@ if not session_key:
     with c3: metric("03 · STRATEGY", "Tyre performance", "Stints, compounds and pit stops")
     st.stop()
 
-if session_key != (int(year), int(round_no), session_code):
+current_request = (
+    int(year),
+    int(round_no),
+    session_code,
+    str(event_row.get("EventName", "Grand Prix")),
+    str(display_names.get(session_code, session_code)),
+)
+if session_key != current_request:
     st.warning("The loaded session differs from the current sidebar selection. Load the new selection to update.")
     st.stop()
 
 try:
-    with st.spinner("Loading Formula 1 session data. First-time downloads can take several minutes..."):
+    with st.spinner("Loading historical Formula 1 session data..."):
         session, session_laps, telemetry_available = load_session_data(*session_key)
 except Exception as exc:
-    st.error("FastF1 could not complete the session request.")
+    st.error("The selected session could not be loaded.")
     st.caption(f"Technical detail: {type(exc).__name__}: {exc}")
-    st.markdown("[FastF1 authentication guide](https://docs.fastf1.dev/api_reference/accounts_auth.html) · [FastF1 documentation](https://docs.fastf1.dev/)")
+    if year >= 2023:
+        st.markdown("[OpenF1 API documentation](https://openf1.org/docs/)")
+    else:
+        st.markdown("[FastF1 authentication guide](https://docs.fastf1.dev/api_reference/accounts_auth.html)")
     st.stop()
 
 laps = clean_laps(session_laps)
@@ -467,15 +509,17 @@ if laps.empty:
         result_columns = [c for c in ["Position", "Abbreviation", "FullName", "TeamName", "Points", "Status"] if c in partial_results]
         st.dataframe(partial_results[result_columns], hide_index=True, use_container_width=True)
 
-    if not F1_AUTH_CONFIGURED:
-        st.warning("F1's historical timing archive now requires an active F1 TV Access, Pro or Premium subscription. No F1 TV credentials are configured for this deployment.")
+    if getattr(session, "_racelab_provider", "") == "OpenF1":
+        st.warning("OpenF1 did not return lap records for this session. Try another session or check the OpenF1 service status.")
+        st.markdown("[OpenF1 historical-data coverage and documentation](https://openf1.org/docs/)")
+    elif not F1_AUTH_CONFIGURED:
+        st.warning("The FastF1 historical archive requires an active F1 TV Access, Pro or Premium subscription. No credentials are configured for this deployment.")
         with st.expander("Configure F1 TV access for a private deployment"):
-            st.markdown("In Streamlit Community Cloud, open **App settings → Secrets** and add your own F1 account credentials:")
+            st.markdown("In Streamlit Community Cloud, open **App settings → Secrets** and add your own account credentials:")
             st.code('F1_USERNAME = "your-f1-account-email"\nF1_PASSWORD = "your-f1-account-password"', language="toml")
-            st.markdown("Then restart the app. Do not put these credentials in GitHub, source code, screenshots or chat. Use a private app and only grant access to people you trust; visitors to a public app could consume data through your authenticated session.")
+            st.markdown("Keep credentials out of GitHub and use a private app. Do not share a public deployment that is authenticated with your personal subscription.")
     else:
-        st.warning("F1 TV credentials are configured, but FastF1 still returned no lap data. Check the Streamlit app logs for F1 authentication errors and confirm the account has an active F1 TV subscription.")
-    st.caption(f"FastF1 version: {getattr(fastf1, '__version__', 'unknown')} · [Authentication documentation](https://docs.fastf1.dev/api_reference/accounts_auth.html)")
+        st.warning("F1 TV credentials are configured, but FastF1 returned no lap data. Check the Streamlit logs and confirm the subscription is active.")
     st.stop()
 
 if not telemetry_available:
@@ -691,7 +735,7 @@ with tab_engineering:
 
 with tab_data:
     st.markdown("### Session lap data")
-    available_cols=[c for c in ["Driver","Team","LapNumber","Position","LapTime","Sector1Time","Sector2Time","Sector3Time","Compound","TyreLife","FreshTyre","Stint","PitInTime","PitOutTime"] if c in laps]
+    available_cols=[c for c in ["Driver","Team","LapNumber","LapTime","Sector1Time","Sector2Time","Sector3Time","Compound","TyreLife","FreshTyre","Stint","PitInTime","PitOutTime"] if c in laps]
     search_driver=st.multiselect("Filter drivers",drivers,default=drivers[:min(5,len(drivers))])
     filtered=laps[laps["Driver"].isin(search_driver)][available_cols]
     st.dataframe(filtered,hide_index=True,use_container_width=True,height=470)
