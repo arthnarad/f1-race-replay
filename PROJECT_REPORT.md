@@ -17,7 +17,8 @@ To develop a web application for exploring Formula 1 session performance and dem
 1. Retrieve historical session, lap, weather and lap-level checkpoint-speed data through OpenF1 (2023 onwards); use FastF1 for earlier sessions where authenticated telemetry is available.
 2. Present session classification, lap-time progression and sector comparisons.
 3. Compare selected drivers using speed, throttle and brake traces.
-4. Visualise a track path and provide an animated, driver-labelled lap replay with Play/Pause controls and a timeline scrubber.
+4. Visualise a track path and provide an animated replay for up to four selected drivers, with driver-labelled markers, Play/Pause controls and a timeline scrubber.
+5. Compare the selected drivers' actual official session finishing positions, identifying the best and last classified drivers within the selected group.
 5. Summarise tyre compounds and stints.
 6. Estimate longitudinal acceleration from speed and time data, while explaining measurement limitations.
 7. Provide filtered lap data for export and further analysis.
