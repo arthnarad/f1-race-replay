@@ -14,4 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m py_compile web/app.py
+      - name: Validate dashboard source and dependencies
+        run: |
+          test -f web/app.py
+          test -f web/requirements.txt
+          python -m py_compile web/app.py
