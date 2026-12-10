@@ -6,7 +6,8 @@ A web dashboard extension for the original [F1 Race Replay](https://github.com/I
 
 - Season, Grand Prix and session selection
 - OpenF1 historical-data support for 2023 onwards; FastF1 for earlier sessions
-- Animated lap replay: a team-coloured, driver-labelled car marker moves along recorded OpenF1 location samples, with Play/Pause controls and a progress timeline
+- Four-driver animated lap replay: choose up to four drivers; team-coloured, driver-labelled markers move through their recorded fastest laps with Play/Pause controls and a progress timeline
+- Selected-driver finish-order panel showing the best and last official classification positions among the chosen drivers
 - Lap timing, sector splits, checkpoint speeds and circuit image
 - Lap-time progression, classification and sector comparisons
 - Driver comparison using lap times, sector times and OpenF1 intermediate/speed-trap checkpoints
@@ -49,7 +50,7 @@ The web app uses the [OpenF1 API](https://openf1.org/docs/) for historical sessi
 
 The current OpenF1 high-frequency `car_data` request returned HTTP 500 for the selected session. The dashboard does not call `car_data` for OpenF1 sessions. For the requested lap animation, it uses the separate `location` endpoint, which returns approximate recorded X/Y coordinates at about 3.7 Hz. The app fetches one selected driver's chosen lap only after the user presses **LOAD CAR POSITION DATA**, caches the result, and uses Plotly frames for Play/Pause animation and timeline scrubbing. The driver's name and team colour are attached to the moving marker.
 
-The location feed is approximate, has no lateral-position detail, and its coordinate origin is arbitrary. The app fetches a driver's session-wide location samples once, caches them, and selects the chosen lap's time window locally. If the lap timestamp is offset slightly from the position stream, it tries a nearest-sample alignment within a limited tolerance. A genuine lack of location samples is reported as unavailable data. The animation follows recorded points and is not a live feed, a precise GPS reconstruction, or a synchronised full-field race replay. Lap-level speed checkpoints remain separate from continuous speed/throttle/brake telemetry.
+The location feed is approximate, has no lateral-position detail, and its coordinate origin is arbitrary. The app fetches a driver's session-wide location samples once, caches them, and selects the chosen lap's time window locally. If the lap timestamp is offset slightly from the position stream, it tries a nearest-sample alignment within a limited tolerance. A genuine lack of location samples is reported as unavailable data. For a multi-driver replay, up to four drivers can be selected. Each marker follows that driver's fastest completed lap; the animation synchronises markers by normalised lap progress, not by a shared race clock. The adjacent finishing-order panel uses the official session-result positions to identify the best and last classified drivers among the selected group. The animation is not a live feed, a precise GPS reconstruction, or a synchronised full-field race replay. Lap-level speed checkpoints remain separate from continuous speed/throttle/brake telemetry.
 
 OpenF1 is an independent, unofficial data service. Its free tier documents limits of 3 requests per second and 30 requests per minute. The app caches historical responses and spaces uncached requests to reduce rate-limit errors. The API's location samples are approximately 3.7 Hz and are intended for estimating progress around the circuit, not precise GPS or lateral-placement analysis. Some endpoints or fields may be missing for individual sessions.
 
