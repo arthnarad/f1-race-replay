@@ -14,8 +14,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Validate dashboard source and dependencies
+          cache: "pip"
+          cache-dependency-path: web/requirements.txt
+      - name: Validate dashboard source
         run: |
           test -f web/app.py
           test -f web/requirements.txt
           python -m py_compile web/app.py
+      - name: Install web dependencies
+        run: python -m pip install -r web/requirements.txt
+      - name: Import web dependencies
+        run: python -c "import fastf1, numpy, pandas, plotly, streamlit; print('Web dependency imports passed')"
