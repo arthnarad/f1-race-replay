@@ -79,7 +79,7 @@ Lap records are grouped by driver, stint and compound. The application reports s
 ## 8. Main application modules
 
 - **Lap Replay:** Retrieves one selected driver's recorded OpenF1 location samples for a chosen lap and animates a team-coloured, driver-labelled marker along the recorded path. Plotly provides Play/Pause and timeline controls. The animation is not a live feed or full-field synchronized replay.
-- **Race Dashboard:** Session KPIs, official classification, lap-time progression, sector comparisons, driver pace leaderboard and field-level data completeness.
+- **Race Dashboard:** Three-panel motorsport control interface with winner spotlight and classification at left; event/circuit and pace battle in the centre; lap-time chart, sector analysis, weather and tyre mix at right. The visual design is inspired by race-engineering dashboards, while displayed readings remain limited to the selected provider's actual data.
 - **Race Replay:** Multi-driver location replay with up to four driver-labelled car markers, Play/Pause controls and selected-driver finishing order. The cars are synchronised by normalised lap progress, not a shared race clock.
 - **Driver Comparison:** Lap-time, sector-time, intermediate-speed and speed-trap comparisons. Continuous speed/throttle/brake/gear traces are available only for FastF1 sessions where authenticated telemetry can be loaded.
 - **Tyre Strategy:** Compound and stint summaries with lap-time scatter plots.
