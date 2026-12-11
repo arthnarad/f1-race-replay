@@ -1320,7 +1320,8 @@ def render_openf1_race_replay():
         f"Shared timeline: {race_start.strftime('%Y-%m-%d %H:%M:%S UTC')} to "
         f"{pd.Timestamp(end_ns, unit='ns', tz='UTC').strftime('%H:%M:%S UTC')}. "
         f"{len(selected_with_data)} cars · {frame_count} synchronized frames. "
-        "Playback is accelerated; all car markers in each frame use the same timestamp."
+        "Playback is accelerated; all car markers in each frame use the same timestamp. "
+        "T+00:00:00 starts at the earliest recorded position sample, not a guaranteed lights-out time."
     )
 
     if not positions.empty or not intervals.empty:
