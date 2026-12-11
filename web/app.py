@@ -801,12 +801,14 @@ def render_race_replay(circuit_image=None):
             and len(replay_data[driver]) >= 2
         ]
 
-        # The official circuit image is used as the map canvas. Driver locations
-        # are transformed to the same normalised plot coordinates and animated
-        # directly over that image; there is no second, separate replay chart.
+        # OpenF1 X/Y values and the moving car markers must share the same
+        # coordinate system. The supplied circuit thumbnail is not georeferenced,
+        # so it cannot be used as a reliable position-overlay background.
+        # Draw the highlighted circuit directly from the recorded location samples.
         replay_fig = go.Figure()
         frames = []
         finish_caption = ""
+        axis_ranges = None
 
         if successful_drivers:
             all_x = pd.concat(
@@ -819,16 +821,36 @@ def render_race_replay(circuit_image=None):
             )
             min_x, max_x = float(all_x.min()), float(all_x.max())
             min_y, max_y = float(all_y.min()), float(all_y.max())
-            range_x = max(max_x - min_x, 1.0)
-            range_y = max(max_y - min_y, 1.0)
+            span_x = max(max_x - min_x, 1.0)
+            span_y = max(max_y - min_y, 1.0)
+            pad_x = max(span_x * 0.045, 35.0)
+            pad_y = max(span_y * 0.045, 35.0)
+            axis_ranges = ([min_x - pad_x, max_x + pad_x], [min_y - pad_y, max_y + pad_y])
 
-            # Keep a modest inset so markers sit on the highlighted track line,
-            # rather than at the outer edges of the circuit-image canvas.
-            def map_x(values):
-                return 0.055 + 0.89 * (values.astype(float) - min_x) / range_x
-
-            def map_y(values):
-                return 0.09 + 0.82 * (values.astype(float) - min_y) / range_y
+            # Use one driver's real recorded lap path as the circuit outline.
+            # Since both path and markers use raw X/Y in the same axes, they
+            # cannot drift apart due to image scaling or aspect-ratio distortion.
+            reference_driver = max(
+                successful_drivers,
+                key=lambda driver: len(replay_data[driver]),
+            )
+            reference_path = replay_data[reference_driver].sort_values("date")
+            replay_fig.add_trace(go.Scatter(
+                x=reference_path["x"],
+                y=reference_path["y"],
+                mode="lines",
+                name="Track outline shadow",
+                line=dict(color="#172536", width=17),
+                hoverinfo="skip",
+            ))
+            replay_fig.add_trace(go.Scatter(
+                x=reference_path["x"],
+                y=reference_path["y"],
+                mode="lines",
+                name="Recorded circuit path",
+                line=dict(color="#F1F4F8", width=5),
+                hoverinfo="skip",
+            ))
 
             frame_count = min(
                 110,
@@ -850,8 +872,8 @@ def render_race_replay(circuit_image=None):
             for replay_driver in successful_drivers:
                 info = lap_info[replay_driver]
                 first = sampled_by_driver[replay_driver].iloc[0]
-                figure_x = float(map_x(pd.Series([first["x"]])).iloc[0])
-                figure_y = float(map_y(pd.Series([first["y"]])).iloc[0])
+                figure_x = float(first["x"])
+                figure_y = float(first["y"])
                 replay_fig.add_trace(go.Scatter(
                     x=[figure_x],
                     y=[figure_y],
@@ -879,8 +901,8 @@ def render_race_replay(circuit_image=None):
                 trace_indices = []
                 for driver_index, replay_driver in enumerate(successful_drivers):
                     point = sampled_by_driver[replay_driver].iloc[frame_index]
-                    x_value = float(map_x(pd.Series([point["x"]])).iloc[0])
-                    y_value = float(map_y(pd.Series([point["y"]])).iloc[0])
+                    x_value = float(point["x"])
+                    y_value = float(point["y"])
                     updates.append(go.Scatter(
                         x=[x_value],
                         y=[y_value],
@@ -891,7 +913,7 @@ def render_race_replay(circuit_image=None):
                             point["date"].isoformat(),
                         ]],
                     ))
-                    trace_indices.append(driver_index)
+                    trace_indices.append(driver_index + 2)
 
                 pct = 100 * frame_index / max(1, frame_count - 1)
                 frames.append(go.Frame(
@@ -925,38 +947,20 @@ def render_race_replay(circuit_image=None):
                         f"P{position} {driver}" for position, driver in ranked
                     )
 
-        # The background circuit image replaces the separate st.image block.
-        # If no image URL exists, the same plot area uses a dark canvas.
-        image_layers = []
-        if circuit_image:
-            image_layers.append(dict(
-                source=circuit_image,
-                xref="x",
-                yref="y",
-                x=0,
-                y=1,
-                sizex=1,
-                sizey=1,
-                sizing="stretch",
-                opacity=1,
-                layer="below",
-            ))
-
         replay_fig.frames = frames
         replay_fig.update_layout(
             template="plotly_dark",
             paper_bgcolor="#050A11",
             plot_bgcolor="#050A11",
-            height=430,
+            height=440,
             margin=dict(l=2, r=2, t=26, b=8),
             showlegend=False,
-            images=image_layers,
             title=(
-                "TRACK REPLAY · RECORDED CAR POSITIONS"
+                "TRACK REPLAY · RECORDED POSITION COORDINATES"
                 if successful_drivers else "SELECT DRIVERS · LOAD REPLAY"
             ),
             xaxis=dict(
-                range=[0, 1],
+                range=axis_ranges[0] if axis_ranges else None,
                 visible=False,
                 showgrid=False,
                 zeroline=False,
@@ -964,11 +968,13 @@ def render_race_replay(circuit_image=None):
                 constrain="domain",
             ),
             yaxis=dict(
-                range=[0, 1],
+                range=axis_ranges[1] if axis_ranges else None,
                 visible=False,
                 showgrid=False,
                 zeroline=False,
                 fixedrange=True,
+                scaleanchor="x",
+                scaleratio=1,
                 constrain="domain",
             ),
             updatemenus=[{
@@ -1044,11 +1050,21 @@ def render_race_replay(circuit_image=None):
                 ]
             ),
         )
-        st.plotly_chart(
-            replay_fig,
-            use_container_width=True,
-            config={"displayModeBar": False, "scrollZoom": False},
-        )
+        if successful_drivers:
+            st.plotly_chart(
+                replay_fig,
+                use_container_width=True,
+                config={"displayModeBar": False, "scrollZoom": False},
+            )
+        elif circuit_image:
+            st.image(circuit_image, use_container_width=True)
+            st.caption("Circuit preview. Load car positions to render the track from the same coordinates as the moving markers.")
+        else:
+            st.plotly_chart(
+                replay_fig,
+                use_container_width=True,
+                config={"displayModeBar": False, "scrollZoom": False},
+            )
 
         if finish_caption:
             st.caption(finish_caption)
