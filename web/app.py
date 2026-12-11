@@ -57,33 +57,57 @@ st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
 :root { color-scheme: dark; }
-.stApp { background: #090B10; color: #F4F5F7; font-family: Inter, sans-serif; }
-[data-testid="stSidebar"] { background: #0E121A; border-right: 1px solid #222938; }
-.block-container { padding-top: 1.5rem; max-width: 1500px; }
-h1,h2,h3,.race-title { font-family: 'Barlow Condensed', sans-serif !important; letter-spacing: .3px; }
-h1 { font-size: 3.1rem !important; font-weight: 800 !important; }
-h2 { font-size: 2rem !important; }
-.eyebrow { color: #E10600; font-size: .72rem; font-weight: 800; letter-spacing: 2.8px; text-transform: uppercase; }
-.hero { background: linear-gradient(110deg,#181e2a 0%,#111621 55%,#241012 100%); border: 1px solid #303746; border-left: 4px solid #E10600; border-radius: 13px; padding: 24px 28px; margin-bottom: 22px; }
-.hero h1 { margin: 2px 0 0 0; line-height: 1; }
-.hero p { color: #AAB2C1; margin: 9px 0 0 0; }
-.metric { background: #121722; border: 1px solid #252D3B; border-radius: 10px; padding: 15px 17px; min-height: 90px; }
-.metric-label { color:#929BAD; font-size:.7rem; text-transform:uppercase; letter-spacing:1.4px; font-weight:700; }
-.metric-value { color:#F5F6F8; font-size:1.7rem; font-weight:800; font-family:'Barlow Condensed',sans-serif; margin-top:3px; }
-.section-kicker { color:#E10600; font-size:.7rem; letter-spacing:2px; font-weight:800; text-transform:uppercase; margin: 14px 0 2px; }
-div[data-testid="stTabs"] button { font-weight:700; }
-.stButton > button { border-radius:7px; border:1px solid #384253; }
-.stDownloadButton > button { border-radius:7px; }
-div[data-testid="stAlert"] { border-radius:9px; }
+.stApp { background: #050A11; color: #E7EDF5; font-family: Inter, sans-serif; }
+[data-testid="stSidebar"] { background: #080E17; border-right: 1px solid #263342; }
+[data-testid="stSidebar"] > div { padding-top: 1.15rem; }
+.block-container { padding: .85rem 1.1rem 2rem; max-width: 1900px; }
+h1,h2,h3,.race-title { font-family: 'Barlow Condensed', sans-serif !important; letter-spacing: 1.1px; }
+h1 { font-size: 2.35rem !important; font-weight: 800 !important; }
+h2 { font-size: 1.55rem !important; }
+h3 { font-size: 1.2rem !important; }
+.eyebrow { color: #A7BACB; font-size: .64rem; font-weight: 800; letter-spacing: 2.5px; text-transform: uppercase; }
+.masthead { display:flex; align-items:center; justify-content:space-between; gap:1rem; border:1px solid #2B3948; border-left:3px solid #E10600; background:linear-gradient(100deg,#0E1824 0%,#0A111B 65%,#160F15 100%); padding:11px 17px; margin:0 0 13px 0; }
+.masthead h1 { margin:0; line-height:1; font-size:2.15rem !important; }
+.masthead p { color:#8999A9; margin:4px 0 0 0; font-size:.62rem; letter-spacing:1.6px; }
+.masthead-meta { text-align:right; color:#8B9AAA; font-size:.62rem; letter-spacing:1.4px; line-height:1.9; }
+.masthead-meta strong { display:block; color:#B6C5D2; font-size:.69rem; }
+.metric { background: #111B27; border: 1px solid #2A3948; border-radius: 3px; padding: 10px 12px; min-height: 78px; }
+.metric-label { color:#91A2B4; font-size:.62rem; text-transform:uppercase; letter-spacing:1.35px; font-weight:700; }
+.metric-value { color:#EAF4F6; font-size:1.55rem; font-weight:800; font-family:'Barlow Condensed',sans-serif; margin-top:2px; }
+.section-kicker { color:#E10600; font-size:.67rem; letter-spacing:2px; font-weight:800; text-transform:uppercase; margin: 8px 0 2px; }
+.panel-heading { color:#DCE6EF; font-family:'Barlow Condensed',sans-serif; font-size:1.02rem; letter-spacing:1.8px; font-weight:700; text-transform:uppercase; border-bottom:1px solid #344454; padding:0 0 7px 0; margin:0 0 10px 0; }
+.panel-sub { color:#8192A2; font-size:.65rem; letter-spacing:1px; text-transform:uppercase; }
+div[data-testid="stTabs"] { border-bottom:1px solid #2B3948; margin-top:7px; }
+div[data-testid="stTabs"] button { font-weight:700; letter-spacing:.7px; font-size:.68rem; }
+div[data-testid="stTabs"] button[aria-selected="true"] { color:#E10600; }
+.stButton > button { border-radius:2px; border:1px solid #455666; background:#131E2A; color:#E8EFF5; font-weight:700; letter-spacing:.7px; }
+.stButton > button[kind="primary"] { background:#B90912; border-color:#D31B24; }
+.stDownloadButton > button { border-radius:2px; }
+div[data-testid="stAlert"] { border-radius:2px; }
+div[data-testid="stVerticalBlockBorderWrapper"] { border-radius:2px; border-color:#2D3C4B; background:#0A121D; }
+div[data-testid="stDataFrame"] { border:1px solid #273646; }
+div[data-testid="stImage"] img { border:1px solid #2B3948; }
+hr { border-color:#2C3B4A !important; }
 footer {visibility:hidden;}
+@media (max-width: 1000px) {
+ .masthead { align-items:flex-start; }
+ .masthead-meta { font-size:.55rem; }
+ .block-container { padding-left:.55rem; padding-right:.55rem; }
+}
 </style>
 """, unsafe_allow_html=True)
 
 st.markdown("""
-<div class="hero">
-  <div class="eyebrow">Motorsport data • telemetry • performance engineering</div>
-  <h1>F1 RACE<span style="color:#E10600">LAB</span></h1>
-  <p>A race analysis and engineering workspace powered by OpenF1 and FastF1. Explore session timing, compare drivers, and inspect on-track vehicle performance.</p>
+<div class="masthead">
+  <div>
+    <div class="eyebrow">F1 RACELAB / MOTORSPORT CONTROL SYSTEM</div>
+    <h1>RACE<span style="color:#E10600">LAB</span></h1>
+    <p>SESSION INTELLIGENCE &nbsp; / &nbsp; PERFORMANCE ENGINEERING</p>
+  </div>
+  <div class="masthead-meta">
+    UNOFFICIAL MOTORSPORT ANALYTICS
+    <strong>HISTORICAL SESSION MODE</strong>
+  </div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -659,12 +683,12 @@ except fastf1.exceptions.DataNotLoadedError:
 avg_temp = f"{weather['AirTemp'].mean():.1f}°C" if not weather.empty and "AirTemp" in weather else "—"
 
 tab_dashboard, tab_replay, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs([
-    "01 · RACE DASHBOARD",
-    "02 · RACE REPLAY",
-    "03 · DRIVER COMPARISON",
-    "04 · VEHICLE DYNAMICS",
-    "05 · TYRE & STRATEGY",
-    "06 · SESSION DATA",
+    "01  DASHBOARD",
+    "02  REPLAY",
+    "03  DRIVER LAB",
+    "04  ENGINEERING",
+    "05  TYRE STRATEGY",
+    "06  DATA",
 ])
 
 with tab_replay:
@@ -1123,214 +1147,205 @@ with tab_replay:
                 st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
 
 with tab_dashboard:
-    st.markdown("### Session performance overview")
-    st.caption(
-        "A consolidated view of the selected session: classification, pace, sector performance "
-        "and the completeness of the underlying data."
-    )
-
-    # Session-level summary metrics.
     classified_results = results.copy()
     if not classified_results.empty and "Position" in classified_results:
         classified_results["Position"] = pd.to_numeric(
             classified_results["Position"], errors="coerce"
         )
-        classified_results = classified_results.sort_values("Position")
-        classified_results = classified_results.dropna(subset=["Position"])
-    winner_label = (
-        str(classified_results.iloc[0].get("Abbreviation", "—"))
-        if not classified_results.empty else "—"
-    )
-    winner_name = (
-        str(classified_results.iloc[0].get("FullName", winner_label))
-        if not classified_results.empty else "Classification unavailable"
-    )
+        classified_results = classified_results.sort_values("Position").dropna(subset=["Position"])
+
+    winner_row = classified_results.iloc[0] if not classified_results.empty else None
+    winner_label = str(winner_row.get("Abbreviation", "—")) if winner_row is not None else "—"
+    winner_name = str(winner_row.get("FullName", winner_label)) if winner_row is not None else "Classification unavailable"
+    winner_team = str(winner_row.get("TeamName", "Team unavailable")) if winner_row is not None else "Team unavailable"
+
     speed_values = (
         pd.to_numeric(laps["SpeedTrap"], errors="coerce").dropna()
         if "SpeedTrap" in laps else pd.Series(dtype=float)
     )
-    peak_speed = f"{speed_values.max():.0f} km/h" if not speed_values.empty else "—"
-    track_temp = (
-        f"{weather['TrackTemp'].mean():.1f}°C"
-        if not weather.empty and "TrackTemp" in weather else "—"
+    peak_speed = f"{speed_values.max():.0f}" if not speed_values.empty else "—"
+    track_temp = f"{weather['TrackTemp'].mean():.1f}°C" if not weather.empty and "TrackTemp" in weather else "—"
+    air_temp = f"{weather['AirTemp'].mean():.1f}°C" if not weather.empty and "AirTemp" in weather else "—"
+    rain_state = (
+        "RAIN RECORDED" if "Rainfall" in weather and weather["Rainfall"].fillna(0).astype(float).max() > 0
+        else "NO RAIN RECORDED" if "Rainfall" in weather and weather["Rainfall"].notna().any()
+        else "NO WEATHER DATA"
     )
 
-    d1,d2,d3,d4,d5 = st.columns(5)
-    with d1: metric("FASTEST LAP", fmt_time(fastest_lap), str(fastest_driver))
-    with d2: metric("SESSION WINNER", winner_label, winner_name)
-    with d3: metric("DRIVERS", str(len(drivers)), "With recorded lap data")
-    with d4: metric("PEAK SPEED TRAP", peak_speed, "Highest recorded checkpoint")
-    with d5: metric("TRACK TEMPERATURE", track_temp, date_text)
-
-    st.divider()
-    left,right = st.columns([1.45,1])
-    with left:
-        st.markdown("### Lap-time progression")
-        plot_data = laps.dropna(subset=["LapTimeSeconds"]).copy()
-        if not plot_data.empty:
-            fig = px.line(
-                plot_data,
-                x="LapNumber",
-                y="LapTimeSeconds",
-                color="Driver",
-                markers=False,
-                hover_data=["Compound"] if "Compound" in plot_data else None,
-                labels={"LapNumber":"Lap","LapTimeSeconds":"Lap time (s)"},
-                color_discrete_sequence=px.colors.qualitative.Bold,
-            )
-            fig.update_layout(
-                template="plotly_dark",
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="#0E131D",
-                height=400,
-                margin=dict(l=10,r=10,t=20,b=10),
-                legend_title="Driver",
-                xaxis=dict(gridcolor="#252D3B"),
-                yaxis=dict(gridcolor="#252D3B"),
-            )
-            st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("Lap-time progression is unavailable for this session.")
-
-    with right:
-        st.markdown("### Official classification")
-        if not classified_results.empty and "Abbreviation" in classified_results:
-            cols = [
-                c for c in
-                ["Position","Abbreviation","TeamName","Points","Status"]
-                if c in classified_results
-            ]
-            st.dataframe(
-                classified_results[cols],
-                hide_index=True,
-                use_container_width=True,
-                height=400,
-            )
-        else:
-            st.info("An official classification was not returned for this session.")
-
-    st.divider()
-    st.markdown("### Sector performance")
-    sector_cols = [
-        c for c in
-        ["Sector1TimeSeconds","Sector2TimeSeconds","Sector3TimeSeconds"]
-        if c in laps
-    ]
-    sector_data = (
-        laps.dropna(subset=sector_cols, how="all")
-        .groupby("Driver")[sector_cols]
-        .min()
-        .reset_index()
-        if sector_cols else pd.DataFrame()
-    )
-    if not sector_data.empty:
-        sector_long = sector_data.melt(
-            "Driver",
-            var_name="Sector",
-            value_name="Fastest time (s)",
+    banner_left, banner_right = st.columns([1.5, 1])
+    with banner_left:
+        st.markdown(
+            f'<div class="section-kicker">{year} SEASON / ROUND {round_no:02d}</div>'
+            f'<h2 style="margin:0">{event_name.upper()}</h2>'
+            f'<div class="panel-sub">{display_names.get(session_code, session_code)} &nbsp; / &nbsp; {date_text} &nbsp; / &nbsp; {getattr(session, "provider", "FastF1")} ARCHIVE</div>',
+            unsafe_allow_html=True,
         )
-        sector_long["Sector"] = sector_long["Sector"].replace({
-            "Sector1TimeSeconds":"Sector 1",
-            "Sector2TimeSeconds":"Sector 2",
-            "Sector3TimeSeconds":"Sector 3",
-        })
-        fig = px.bar(
-            sector_long,
-            x="Driver",
-            y="Fastest time (s)",
-            color="Sector",
-            barmode="group",
-            color_discrete_sequence=["#E10600","#FF8700","#00A1E8"],
+    with banner_right:
+        st.markdown(
+            '<div style="text-align:right;padding-top:10px;color:#91A2B4;font-size:.64rem;letter-spacing:1.5px">'
+            '<span style="color:#6FC5A5">● DATA LOADED</span> &nbsp;&nbsp; HISTORICAL SESSION<br>'
+            '<span style="color:#66798A">NOT A LIVE TIMING FEED</span></div>',
+            unsafe_allow_html=True,
         )
-        fig.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="#0E131D",
-            height=360,
-            margin=dict(l=10,r=10,t=25,b=10),
-        )
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.info("Sector timing is not available for this session.")
 
-    st.divider()
-    pace_col, coverage_col = st.columns([1.3,1])
-    with pace_col:
-        st.markdown("### Driver pace leaderboard")
-        best_per_driver = (
-            laps.dropna(subset=["LapTimeSeconds"])
-            .sort_values("LapTimeSeconds")
-            .drop_duplicates("Driver")
-            [["Driver","LapTimeSeconds"]]
-            .copy()
-        )
-        if not best_per_driver.empty:
-            best_per_driver["Delta to fastest (s)"] = (
-                best_per_driver["LapTimeSeconds"] - best_per_driver["LapTimeSeconds"].min()
-            )
-            best_per_driver["Best lap (s)"] = best_per_driver["LapTimeSeconds"]
-            best_per_driver = best_per_driver.head(10).sort_values(
-                "Best lap (s)", ascending=True
-            )
-            fig = px.bar(
-                best_per_driver,
-                x="Best lap (s)",
-                y="Driver",
-                orientation="h",
-                color="Delta to fastest (s)",
-                text="Best lap (s)",
-                color_continuous_scale=["#E10600","#FF8700","#384253"],
-                title="Fastest recorded lap per driver · top 10",
-            )
-            fig.update_traces(texttemplate="%{text:.3f}s", textposition="outside")
-            fig.update_layout(
-                template="plotly_dark",
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="#0E131D",
-                height=390,
-                yaxis=dict(autorange="reversed"),
-                margin=dict(l=10,r=30,t=45,b=10),
-                coloraxis_colorbar_title="Gap (s)",
-            )
-            st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("No completed lap times are available for ranking.")
+    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+    left_panel, centre_panel, right_panel = st.columns([0.92, 1.42, 1.12], gap="small")
 
-    with coverage_col:
-        st.markdown("### Data completeness")
-        coverage_rows = []
-        coverage_fields = [
-            ("Lap times", "LapTime"),
-            ("Sector 1", "Sector1Time"),
-            ("Sector 2", "Sector2Time"),
-            ("Sector 3", "Sector3Time"),
-            ("Tyre compound", "Compound"),
-            ("Speed trap", "SpeedTrap"),
-        ]
-        total_rows = max(1, len(laps))
-        for label, column in coverage_fields:
-            if column in laps:
-                available_count = int(laps[column].notna().sum())
-                coverage_rows.append({
-                    "Data field": label,
-                    "Available": f"{available_count:,} / {len(laps):,}",
-                    "Coverage": available_count / total_rows,
-                })
-        if coverage_rows:
-            coverage_frame = pd.DataFrame(coverage_rows)
-            for _, row in coverage_frame.iterrows():
+    with left_panel:
+        with st.container(border=True):
+            st.markdown('<div class="panel-heading">Podium / classification</div>', unsafe_allow_html=True)
+            if winner_row is not None:
                 st.markdown(
-                    f"**{row['Data field']}** · {row['Available']} "
-                    f"({row['Coverage']:.0%})"
+                    f'<div style="background:#111D29;border-left:3px solid #E10600;padding:12px 12px 10px;margin-bottom:10px">'
+                    f'<div style="font-size:.62rem;letter-spacing:1.5px;color:#8FA1B2">SESSION LEADER</div>'
+                    f'<div style="display:flex;align-items:baseline;gap:9px">'
+                    f'<span style="font-family:Barlow Condensed;font-size:2.5rem;color:#D9F2EF;font-weight:800">P1</span>'
+                    f'<span style="font-family:Barlow Condensed;font-size:1.18rem;letter-spacing:1px;color:#E6EDF3;font-weight:700">{winner_label}</span>'
+                    f'</div><div style="font-size:.7rem;color:#9AABB9">{winner_name}</div>'
+                    f'<div style="font-size:.6rem;color:#718396;letter-spacing:1px;margin-top:4px">{winner_team.upper()}</div>'
+                    f'</div>',
+                    unsafe_allow_html=True,
                 )
-                st.progress(float(row["Coverage"]))
-        else:
-            st.info("Data coverage details are unavailable.")
+            else:
+                st.info("Official classification is unavailable.")
+            st.markdown('<div class="panel-sub">OFFICIAL SESSION ORDER</div>', unsafe_allow_html=True)
+            if not classified_results.empty and "Abbreviation" in classified_results:
+                board_cols = [c for c in ["Position","Abbreviation","TeamName","Status"] if c in classified_results]
+                board = classified_results[board_cols].head(12).copy()
+                board = board.rename(columns={
+                    "Position":"POS", "Abbreviation":"DRIVER",
+                    "TeamName":"TEAM", "Status":"STATUS",
+                })
+                st.dataframe(
+                    board, hide_index=True, use_container_width=True, height=360,
+                    column_config={
+                        "POS": st.column_config.NumberColumn(format="P%d"),
+                        "DRIVER": st.column_config.TextColumn(width="small"),
+                        "TEAM": st.column_config.TextColumn(width="medium"),
+                        "STATUS": st.column_config.TextColumn(width="small"),
+                    },
+                )
+            else:
+                st.info("No classification rows were returned.")
+        with st.container(border=True):
+            st.markdown('<div class="panel-heading">Session indicators</div>', unsafe_allow_html=True)
+            p1,p2 = st.columns(2)
+            with p1: metric("FASTEST LAP", fmt_time(fastest_lap), str(fastest_driver))
+            with p2: metric("LAPS LOGGED", f"{total_laps}", f"{len(laps):,} lap records")
+            p3,p4 = st.columns(2)
+            with p3: metric("PEAK SPEED TRAP", f"{peak_speed} km/h", "Recorded checkpoint")
+            with p4: metric("DRIVERS", str(len(drivers)), "With lap records")
 
-    st.caption(
-        f"Data source: {getattr(session, 'provider', 'FastF1')} · "
-        f"{len(laps):,} lap records received. Values are limited to fields supplied "
-        "by the selected session data provider."
+    with centre_panel:
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="panel-heading" style="display:flex;justify-content:space-between">'
+                f'<span>{event_name.upper()}</span><span style="color:#8A9BAB">{year} / R{round_no:02d}</span></div>',
+                unsafe_allow_html=True,
+            )
+            circuit_image = getattr(session, "circuit_image", None)
+            if circuit_image:
+                st.image(circuit_image, use_container_width=True)
+                st.caption("Circuit layout image supplied by OpenF1 meeting data.")
+            else:
+                st.info("A circuit layout image was not supplied for this event.")
+            st.markdown(
+                f'<div style="display:flex;justify-content:space-between;border-top:1px solid #2D3B49;padding-top:9px;'
+                f'font-size:.62rem;letter-spacing:1.3px;color:#8C9EAE">'
+                f'<span>SESSION: {display_names.get(session_code, session_code).upper()}</span>'
+                f'<span>STATUS: HISTORICAL</span></div>',
+                unsafe_allow_html=True,
+            )
+        with st.container(border=True):
+            st.markdown('<div class="panel-heading">Pace battle / gap to fastest</div>', unsafe_allow_html=True)
+            best_per_driver = (
+                laps.dropna(subset=["LapTimeSeconds"])
+                .sort_values("LapTimeSeconds")
+                .drop_duplicates("Driver")[["Driver","LapTimeSeconds"]]
+                .copy()
+            )
+            if not best_per_driver.empty:
+                best_per_driver["Gap (s)"] = best_per_driver["LapTimeSeconds"] - best_per_driver["LapTimeSeconds"].min()
+                best_per_driver = best_per_driver.head(8).sort_values("Gap (s)", ascending=True)
+                best_per_driver["Best lap"] = best_per_driver["LapTimeSeconds"].map(lambda x: f"{x:.3f}s")
+                best_per_driver["Gap"] = best_per_driver["Gap (s)"].map(lambda x: f"+{x:.3f}s")
+                st.dataframe(
+                    best_per_driver[["Driver","Best lap","Gap"]],
+                    hide_index=True, use_container_width=True, height=275,
+                )
+                st.caption("Gap is calculated from each driver's fastest recorded lap in this session. It is not the race time gap.")
+            else:
+                st.info("Fastest-lap comparisons are unavailable.")
+
+    with right_panel:
+        with st.container(border=True):
+            st.markdown('<div class="panel-heading">Lap-time telemetry</div>', unsafe_allow_html=True)
+            plot_data = laps.dropna(subset=["LapTimeSeconds"]).copy()
+            if not plot_data.empty:
+                top_drivers = plot_data.groupby("Driver")["LapTimeSeconds"].min().sort_values().head(5).index.tolist()
+                trend = plot_data[plot_data["Driver"].isin(top_drivers)]
+                fig = px.line(
+                    trend, x="LapNumber", y="LapTimeSeconds", color="Driver",
+                    markers=False, labels={"LapNumber":"LAP","LapTimeSeconds":"TIME (S)"},
+                    color_discrete_sequence=px.colors.qualitative.Bold,
+                )
+                fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0B1420",
+                    height=245, margin=dict(l=8,r=8,t=8,b=8),
+                    legend=dict(orientation="h",y=-0.25,font=dict(size=9)),
+                    xaxis=dict(gridcolor="#263543",title="LAP",tickfont=dict(size=9)),
+                    yaxis=dict(gridcolor="#263543",title="SECONDS",tickfont=dict(size=9)),
+                    font=dict(size=10),
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                st.info("Lap-time history is unavailable.")
+        with st.container(border=True):
+            st.markdown('<div class="panel-heading">Sector analysis</div>', unsafe_allow_html=True)
+            sector_cols = [c for c in ["Sector1TimeSeconds","Sector2TimeSeconds","Sector3TimeSeconds"] if c in laps]
+            sector_data = (
+                laps.dropna(subset=sector_cols, how="all").groupby("Driver")[sector_cols].min().reset_index()
+                if sector_cols else pd.DataFrame()
+            )
+            if not sector_data.empty:
+                sector_data = sector_data.rename(columns={
+                    "Sector1TimeSeconds":"S1 (s)", "Sector2TimeSeconds":"S2 (s)", "Sector3TimeSeconds":"S3 (s)",
+                })
+                for c in ["S1 (s)","S2 (s)","S3 (s)"]:
+                    if c in sector_data:
+                        sector_data[c] = sector_data[c].map(lambda x: f"{x:.3f}" if pd.notna(x) else "—")
+                st.dataframe(sector_data.head(8), hide_index=True, use_container_width=True, height=225)
+            else:
+                st.info("Sector timing is unavailable.")
+        with st.container(border=True):
+            st.markdown('<div class="panel-heading">Track conditions / tyre mix</div>', unsafe_allow_html=True)
+            w1,w2 = st.columns(2)
+            with w1: metric("AIR TEMP", air_temp, rain_state)
+            with w2: metric("TRACK TEMP", track_temp, "Session mean")
+            if "Compound" in laps and laps["Compound"].notna().any():
+                compound_counts = laps["Compound"].dropna().astype(str).value_counts().rename_axis("Compound").reset_index(name="Lap records")
+                compound_fig = px.bar(
+                    compound_counts, x="Compound", y="Lap records", color="Compound",
+                    color_discrete_map={
+                        "SOFT":"#E10600","MEDIUM":"#FFD12E","HARD":"#E8EDF2",
+                        "INTERMEDIATE":"#42B883","WET":"#248BE0",
+                    },
+                )
+                compound_fig.update_layout(
+                    template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0B1420",
+                    height=170, margin=dict(l=5,r=5,t=5,b=5), showlegend=False,
+                    xaxis_title="", yaxis_title="LAP RECORDS", font=dict(size=9),
+                )
+                st.plotly_chart(compound_fig, use_container_width=True)
+            else:
+                st.caption("Tyre compound data was not supplied for this session.")
+
+    st.markdown(
+        '<div style="padding:8px 2px;color:#647688;font-size:.62rem;letter-spacing:1.2px;'
+        'display:flex;justify-content:space-between;border-top:1px solid #263543;margin-top:5px">'
+        f'<span>F1 RACELAB / {getattr(session, "provider", "FastF1").upper()} DATA ARCHIVE</span>'
+        '<span>MEASURED DATA ONLY · NO SYNTHETIC SENSOR READINGS</span></div>',
+        unsafe_allow_html=True,
     )
 
 with tab_telemetry:
