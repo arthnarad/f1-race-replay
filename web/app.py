@@ -857,10 +857,15 @@ def render_openf1_race_replay():
         st.warning("The position records did not contain usable coordinates.")
         return
 
-    start_ns = min(int(values[0]) for values in all_time_parts if len(values))
-    end_ns = max(int(values[-1]) for values in all_time_parts if len(values))
+    # Use the time interval covered by every selected driver. A union window
+    # would create long stretches where some cars have no position samples.
+    start_ns = max(int(values[0]) for values in all_time_parts if len(values))
+    end_ns = min(int(values[-1]) for values in all_time_parts if len(values))
     if end_ns <= start_ns:
-        st.warning("The selected drivers do not have a usable shared time range.")
+        st.warning(
+            "The selected drivers do not have an overlapping position-data window. "
+            "Choose drivers with position records from the same part of the session."
+        )
         return
 
     duration_seconds = (end_ns - start_ns) / 1_000_000_000
@@ -1031,15 +1036,26 @@ def render_openf1_race_replay():
         ),
     ]
 
+    def position_at_shared_time(driver, timestamp_ns):
+        """Interpolate recorded X/Y between neighbouring samples at one shared timestamp."""
+        info, dates = location_streams[driver]
+        if timestamp_ns < int(dates[0]) or timestamp_ns > int(dates[-1]):
+            return None
+        x_values = info["x"].to_numpy(dtype=float)
+        y_values = info["y"].to_numpy(dtype=float)
+        x_value = float(np.interp(timestamp_ns, dates, x_values))
+        y_value = float(np.interp(timestamp_ns, dates, y_values))
+        return x_value, y_value
+
     first_timestamp_ns = int(timeline_ns[0])
-    initial_updates = []
     driver_trace_indices = []
     for driver_index, driver in enumerate(selected_with_data):
-        info, dates = location_streams[driver]
-        first_index = int(np.searchsorted(dates, first_timestamp_ns, side="right") - 1)
-        if first_index < 0:
-            first_index = 0
-        point = info.iloc[first_index]
+        point = position_at_shared_time(driver, first_timestamp_ns)
+        if point is None:
+            # The common-overlap window should make this exceptional, but don't
+            # create an off-map placeholder when a stream has a timestamp gap.
+            continue
+        x_initial, y_initial = point
         driver_number = number_map.get(driver)
         position_row = latest_asof(position_groups, driver_number, first_timestamp_ns)
         interval_row = latest_asof(interval_groups, driver_number, first_timestamp_ns, 15)
@@ -1060,7 +1076,7 @@ def render_openf1_race_replay():
             if lap_index >= 0 and pd.notna(lap_frame.iloc[lap_index]["LapNumber"]):
                 current_lap = int(lap_frame.iloc[lap_index]["LapNumber"])
         figure_data.append(go.Scatter(
-            x=[float(point["x"])], y=[float(point["y"])],
+            x=[x_initial], y=[y_initial],
             mode="markers+text",
             name=f"{driver} · {driver_names.get(driver, driver)}",
             text=[label],
@@ -1089,7 +1105,11 @@ def render_openf1_race_replay():
                 "Race clock: %{customdata[5]}<extra></extra>"
             ),
         ))
-        driver_trace_indices.append(driver_index + 2)
+        driver_trace_indices.append(len(figure_data) - 1)
+
+    if not driver_trace_indices:
+        st.warning("No selected driver has coordinates inside the shared replay window.")
+        return
 
     frames = []
     last_lap_overall = 0
@@ -1102,17 +1122,7 @@ def render_openf1_race_replay():
         # available value at or before this shared race-clock timestamp.
         for driver_index, driver in enumerate(selected_with_data):
             driver_number = number_map.get(driver)
-            location_frame, location_dates = location_streams[driver]
-            location_index = int(
-                np.searchsorted(location_dates, timestamp_ns, side="right") - 1
-            )
-            point = None
-            if location_index >= 0:
-                sample_age = (
-                    timestamp_ns - int(location_dates[location_index])
-                ) / 1_000_000_000
-                if sample_age <= 4.0:
-                    point = location_frame.iloc[location_index]
+            point = position_at_shared_time(driver, int(timestamp_ns))
 
             position_row = latest_asof(
                 position_groups, driver_number, timestamp_ns
@@ -1153,7 +1163,7 @@ def render_openf1_race_replay():
             if point is None:
                 x_value, y_value = None, None
             else:
-                x_value, y_value = float(point["x"]), float(point["y"])
+                x_value, y_value = point
 
             pos_text = f"P{position_value}" if position_value else "P—"
             marker_label = f"{driver} · {pos_text} · {gap_label}"
@@ -1317,11 +1327,11 @@ def render_openf1_race_replay():
     )
 
     st.caption(
-        f"Shared timeline: {race_start.strftime('%Y-%m-%d %H:%M:%S UTC')} to "
+        f"Shared recorded window: {race_start.strftime('%Y-%m-%d %H:%M:%S UTC')} to "
         f"{pd.Timestamp(end_ns, unit='ns', tz='UTC').strftime('%H:%M:%S UTC')}. "
-        f"{len(selected_with_data)} cars · {frame_count} synchronized frames. "
-        "Playback is accelerated; all car markers in each frame use the same timestamp. "
-        "T+00:00:00 starts at the earliest recorded position sample, not a guaranteed lights-out time."
+        f"{len(driver_trace_indices)} cars · {frame_count} synchronized frames. "
+        "Marker positions are interpolated between neighbouring recorded samples at each shared timestamp. "
+        "Playback is accelerated; T+00:00:00 is the start of the common recorded window, not a guaranteed lights-out time."
     )
 
     if not positions.empty or not intervals.empty:
