@@ -1216,10 +1216,13 @@ with tab_dashboard:
                     "Position":"POS", "Abbreviation":"DRIVER",
                     "TeamName":"TEAM", "Status":"STATUS",
                 })
+                board["POS"] = board["POS"].apply(
+                    lambda value: f"P{int(value)}" if pd.notna(value) else "—"
+                )
                 st.dataframe(
                     board, hide_index=True, use_container_width=True, height=360,
                     column_config={
-                        "POS": st.column_config.NumberColumn(format="P%d"),
+                        "POS": st.column_config.TextColumn(width="small"),
                         "DRIVER": st.column_config.TextColumn(width="small"),
                         "TEAM": st.column_config.TextColumn(width="medium"),
                         "STATUS": st.column_config.TextColumn(width="small"),
