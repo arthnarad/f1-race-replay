@@ -1074,12 +1074,6 @@ def render_race_replay():
                 )
             else:
                 st.warning("No usable location samples were returned for the selected drivers.")
-        if getattr(session, "circuit_image", None):
-            st.image(
-                session.circuit_image,
-                caption="Circuit layout supplied by OpenF1",
-                use_container_width=True,
-            )
     else:
         st.markdown("### Fastest-lap track replay")
         st.caption("Select a driver and inspect the fastest available telemetry lap. This module uses sampled FastF1 position data.")
