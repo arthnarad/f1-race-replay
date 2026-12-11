@@ -690,298 +690,328 @@ tab_dashboard, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs([
     "05  DATA",
 ])
 
-def render_race_replay():
+def render_race_replay(circuit_image=None):
     if getattr(session, "_racelab_provider", "") == "OpenF1":
-        st.markdown("### Four-driver race replay")
-        st.caption(
-            "Select up to four drivers. Each car follows recorded location samples from that driver's fastest completed lap. "
-            "The cars are synchronised by lap progress, not by the race clock. Official finishing order is shown separately."
-        )
+        control_col, action_col = st.columns([4, 1])
+        with control_col:
+            selected_replay_drivers = st.multiselect(
+                "DRIVERS ON TRACK · MAX 4",
+                drivers,
+                default=drivers[:min(4, len(drivers))],
+                max_selections=4,
+                key="multi_replay_drivers",
+                label_visibility="visible",
+            )
+        with action_col:
+            st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+            load_replay = st.button(
+                "LOAD CARS",
+                type="primary",
+                use_container_width=True,
+                key="load_four_car_replay",
+            )
 
-        selected_replay_drivers = st.multiselect(
-            "Select drivers (maximum 4)",
-            drivers,
-            default=drivers[:min(4, len(drivers))],
-            max_selections=4,
-            key="multi_replay_drivers",
-        )
         current_replay_key = (int(session.session_key), tuple(selected_replay_drivers))
-
-        if st.button("LOAD FOUR-CAR REPLAY", type="primary", key="load_four_car_replay"):
+        if load_replay:
             st.session_state["multi_replay_loaded_key"] = current_replay_key
             st.session_state["multi_replay_data"] = {}
             st.session_state["multi_replay_lap_info"] = {}
             st.session_state["multi_replay_errors"] = {}
 
-            if not selected_replay_drivers:
-                st.warning("Select at least one driver.")
-            else:
-                progress_bar = st.progress(0.0, text="Preparing selected drivers...")
+            if selected_replay_drivers:
                 full_name_map = getattr(session, "driver_full_names", {}) or {}
                 colour_map = getattr(session, "driver_colors", {}) or {}
                 number_map = getattr(session, "driver_numbers", {}) or {}
 
-                for driver_index, replay_driver in enumerate(selected_replay_drivers):
-                    progress_bar.progress(
-                        (driver_index) / len(selected_replay_drivers),
-                        text=f"Loading {replay_driver}..."
-                    )
-                    driver_laps = laps[
-                        (laps["Driver"] == replay_driver) & laps["LapTime"].notna()
-                    ].copy()
-                    if driver_laps.empty:
-                        st.session_state["multi_replay_errors"][replay_driver] = "No completed lap is available."
-                        continue
-
-                    fastest = driver_laps.sort_values("LapTime").iloc[0]
-                    driver_number = number_map.get(replay_driver)
-                    if driver_number is None and "DriverNumber" in driver_laps.columns:
-                        number_values = pd.to_numeric(
-                            driver_laps["DriverNumber"], errors="coerce"
-                        ).dropna()
-                        if not number_values.empty:
-                            driver_number = int(number_values.iloc[0])
-
-                    if driver_number is None:
-                        st.session_state["multi_replay_errors"][replay_driver] = "Driver number is unavailable."
-                        continue
-
-                    start_value = fastest.get("DateStart")
-                    lap_seconds = float(fastest["LapTime"].total_seconds())
-                    if pd.isna(start_value):
-                        st.session_state["multi_replay_errors"][replay_driver] = "Lap start timestamp is unavailable."
-                        continue
-
-                    try:
-                        locations = openf1_lap_location(
-                            int(session.session_key),
-                            int(driver_number),
-                            start_value.isoformat(),
-                            lap_seconds,
-                        )
-                        if locations.empty:
+                with st.spinner("Loading recorded car positions..."):
+                    for replay_driver in selected_replay_drivers:
+                        driver_laps = laps[
+                            (laps["Driver"] == replay_driver) & laps["LapTime"].notna()
+                        ].copy()
+                        if driver_laps.empty:
                             st.session_state["multi_replay_errors"][replay_driver] = (
-                                "No recorded position samples were found for this lap."
+                                "No completed lap is available."
                             )
                             continue
 
-                        name = full_name_map.get(replay_driver, replay_driver)
-                        if name == replay_driver:
-                            result_frame = getattr(session, "results", pd.DataFrame())
-                            if isinstance(result_frame, pd.DataFrame) and {
-                                "Abbreviation", "FullName"
-                            }.issubset(result_frame.columns):
-                                name_match = result_frame.loc[
-                                    result_frame["Abbreviation"] == replay_driver, "FullName"
-                                ].dropna()
-                                if not name_match.empty:
-                                    name = str(name_match.iloc[0])
+                        fastest = driver_laps.sort_values("LapTime").iloc[0]
+                        driver_number = number_map.get(replay_driver)
+                        if driver_number is None and "DriverNumber" in driver_laps.columns:
+                            number_values = pd.to_numeric(
+                                driver_laps["DriverNumber"], errors="coerce"
+                            ).dropna()
+                            if not number_values.empty:
+                                driver_number = int(number_values.iloc[0])
 
-                        colour = colour_map.get(replay_driver, "#E10600")
-                        st.session_state["multi_replay_data"][replay_driver] = locations
-                        st.session_state["multi_replay_lap_info"][replay_driver] = {
-                            "name": name,
-                            "colour": colour,
-                            "lap_number": int(fastest["LapNumber"]),
-                            "lap_time": lap_seconds,
-                            "samples": len(locations),
-                        }
-                    except Exception as exc:
-                        st.session_state["multi_replay_errors"][replay_driver] = str(exc)
+                        start_value = fastest.get("DateStart")
+                        if driver_number is None or pd.isna(start_value):
+                            st.session_state["multi_replay_errors"][replay_driver] = (
+                                "Driver number or lap timestamp is unavailable."
+                            )
+                            continue
 
-                progress_bar.progress(1.0, text="Replay data preparation complete.")
+                        try:
+                            lap_seconds = float(fastest["LapTime"].total_seconds())
+                            locations = openf1_lap_location(
+                                int(session.session_key),
+                                int(driver_number),
+                                start_value.isoformat(),
+                                lap_seconds,
+                            )
+                            if locations.empty:
+                                st.session_state["multi_replay_errors"][replay_driver] = (
+                                    "No position samples were found for this lap."
+                                )
+                                continue
+
+                            name = full_name_map.get(replay_driver, replay_driver)
+                            if name == replay_driver:
+                                result_frame = getattr(session, "results", pd.DataFrame())
+                                if isinstance(result_frame, pd.DataFrame) and {
+                                    "Abbreviation", "FullName"
+                                }.issubset(result_frame.columns):
+                                    name_match = result_frame.loc[
+                                        result_frame["Abbreviation"] == replay_driver, "FullName"
+                                    ].dropna()
+                                    if not name_match.empty:
+                                        name = str(name_match.iloc[0])
+
+                            st.session_state["multi_replay_data"][replay_driver] = locations
+                            st.session_state["multi_replay_lap_info"][replay_driver] = {
+                                "name": name,
+                                "colour": colour_map.get(replay_driver, "#E10600"),
+                                "lap_number": int(fastest["LapNumber"]),
+                                "lap_time": lap_seconds,
+                                "samples": len(locations),
+                            }
+                        except Exception as exc:
+                            st.session_state["multi_replay_errors"][replay_driver] = str(exc)
+            else:
+                st.warning("Select at least one driver.")
 
         loaded_key = st.session_state.get("multi_replay_loaded_key")
-        if loaded_key != current_replay_key:
-            st.info("Choose up to four drivers, then select LOAD FOUR-CAR REPLAY.")
-        elif not selected_replay_drivers:
-            st.info("Select at least one driver to build the replay.")
-        else:
-            replay_data = st.session_state.get("multi_replay_data", {})
-            lap_info = st.session_state.get("multi_replay_lap_info", {})
-            replay_errors = st.session_state.get("multi_replay_errors", {})
+        replay_data = st.session_state.get("multi_replay_data", {})
+        lap_info = st.session_state.get("multi_replay_lap_info", {})
+        replay_errors = st.session_state.get("multi_replay_errors", {})
+        successful_drivers = [
+            driver for driver in selected_replay_drivers
+            if loaded_key == current_replay_key
+            and driver in replay_data
+            and isinstance(replay_data[driver], pd.DataFrame)
+            and len(replay_data[driver]) >= 2
+        ]
 
-            # Determine real finishing order from OpenF1's session-result classification.
+        # The official circuit image is used as the map canvas. Driver locations
+        # are transformed to the same normalised plot coordinates and animated
+        # directly over that image; there is no second, separate replay chart.
+        replay_fig = go.Figure()
+        frames = []
+        finish_caption = ""
+
+        if successful_drivers:
+            all_x = pd.concat(
+                [replay_data[d]["x"].astype(float) for d in successful_drivers],
+                ignore_index=True,
+            )
+            all_y = pd.concat(
+                [replay_data[d]["y"].astype(float) for d in successful_drivers],
+                ignore_index=True,
+            )
+            min_x, max_x = float(all_x.min()), float(all_x.max())
+            min_y, max_y = float(all_y.min()), float(all_y.max())
+            range_x = max(max_x - min_x, 1.0)
+            range_y = max(max_y - min_y, 1.0)
+
+            # Keep a modest inset so markers sit on the highlighted track line,
+            # rather than at the outer edges of the circuit-image canvas.
+            def map_x(values):
+                return 0.055 + 0.89 * (values.astype(float) - min_x) / range_x
+
+            def map_y(values):
+                return 0.09 + 0.82 * (values.astype(float) - min_y) / range_y
+
+            frame_count = min(
+                110,
+                min(len(replay_data[d]) for d in successful_drivers),
+            )
+            sampled_by_driver = {}
+            for replay_driver in successful_drivers:
+                locations = replay_data[replay_driver].sort_values("date").reset_index(drop=True)
+                indices = np.linspace(0, len(locations) - 1, frame_count).round().astype(int)
+                sampled = locations.iloc[indices].drop_duplicates(subset=["date"]).reset_index(drop=True)
+                sampled_by_driver[replay_driver] = sampled
+
+            frame_count = min(len(data) for data in sampled_by_driver.values())
+            for replay_driver in successful_drivers:
+                sampled_by_driver[replay_driver] = (
+                    sampled_by_driver[replay_driver].iloc[:frame_count].reset_index(drop=True)
+                )
+
+            for replay_driver in successful_drivers:
+                info = lap_info[replay_driver]
+                first = sampled_by_driver[replay_driver].iloc[0]
+                figure_x = float(map_x(pd.Series([first["x"]])).iloc[0])
+                figure_y = float(map_y(pd.Series([first["y"]])).iloc[0])
+                replay_fig.add_trace(go.Scatter(
+                    x=[figure_x],
+                    y=[figure_y],
+                    mode="markers+text",
+                    name=f"{replay_driver} · {info['name']}",
+                    text=[replay_driver],
+                    textposition="top center",
+                    textfont=dict(color="#FFFFFF", size=11, family="Inter"),
+                    marker=dict(
+                        color=info["colour"],
+                        size=16,
+                        line=dict(color="#FFFFFF", width=2),
+                        symbol="circle",
+                    ),
+                    customdata=[[info["name"], info["lap_number"], first["date"].isoformat()]],
+                    hovertemplate=(
+                        "<b>%{customdata[0]} · %{text}</b><br>"
+                        "Lap %{customdata[1]}<br>"
+                        "Recorded: %{customdata[2]}<extra></extra>"
+                    ),
+                ))
+
+            for frame_index in range(frame_count):
+                updates = []
+                trace_indices = []
+                for driver_index, replay_driver in enumerate(successful_drivers):
+                    point = sampled_by_driver[replay_driver].iloc[frame_index]
+                    x_value = float(map_x(pd.Series([point["x"]])).iloc[0])
+                    y_value = float(map_y(pd.Series([point["y"]])).iloc[0])
+                    updates.append(go.Scatter(
+                        x=[x_value],
+                        y=[y_value],
+                        text=[replay_driver],
+                        customdata=[[
+                            lap_info[replay_driver]["name"],
+                            lap_info[replay_driver]["lap_number"],
+                            point["date"].isoformat(),
+                        ]],
+                    ))
+                    trace_indices.append(driver_index)
+
+                pct = 100 * frame_index / max(1, frame_count - 1)
+                frames.append(go.Frame(
+                    name=str(frame_index),
+                    data=updates,
+                    traces=trace_indices,
+                    layout=go.Layout(
+                        title=f"TRACK REPLAY · {pct:.0f}% LAP PROGRESS"
+                    ),
+                ))
+
+            # Keep the selected drivers' real finishing order compact, directly
+            # below the map, instead of a separate results panel.
             result_frame = getattr(session, "results", pd.DataFrame())
-            finishing_rows = []
             if isinstance(result_frame, pd.DataFrame) and not result_frame.empty:
+                ranked = []
                 for replay_driver in selected_replay_drivers:
-                    match = (
-                        result_frame[result_frame["Abbreviation"] == replay_driver]
-                        if "Abbreviation" in result_frame.columns
-                        else pd.DataFrame()
-                    )
-                    if match.empty:
-                        finishing_rows.append({
-                            "Driver": replay_driver,
-                            "Driver name": lap_info.get(replay_driver, {}).get("name", replay_driver),
-                            "Overall position": pd.NA,
-                            "Status": "No classification record",
-                        })
+                    if "Abbreviation" not in result_frame.columns:
                         continue
-
-                    result_row = match.iloc[0]
-                    raw_position = result_row.get("Position", pd.NA)
-                    position_value = pd.to_numeric(
-                        pd.Series([raw_position]), errors="coerce"
+                    match = result_frame[result_frame["Abbreviation"] == replay_driver]
+                    if match.empty:
+                        continue
+                    position = pd.to_numeric(
+                        pd.Series([match.iloc[0].get("Position")]), errors="coerce"
                     ).iloc[0]
-                    status_value = result_row.get("Status", "Classified")
-                    finishing_rows.append({
-                        "Driver": replay_driver,
-                        "Driver name": result_row.get(
-                            "FullName",
-                            lap_info.get(replay_driver, {}).get("name", replay_driver)
-                        ),
-                        "Overall position": int(position_value) if pd.notna(position_value) else pd.NA,
-                        "Status": str(status_value) if pd.notna(status_value) else "Unknown",
-                    })
-
-            finishing_table = pd.DataFrame(finishing_rows)
-            if not finishing_table.empty:
-                classified = finishing_table.dropna(subset=["Overall position"]).copy()
-                classified["Overall position"] = pd.to_numeric(
-                    classified["Overall position"], errors="coerce"
-                )
-                classified = classified.sort_values("Overall position")
-                is_race = str(session_code).upper() == "R"
-                st.markdown(
-                    "### Official race finishing order"
-                    if is_race else "### Official session classification"
-                )
-                if not classified.empty:
-                    first_finisher = classified.iloc[0]
-                    last_finisher = classified.iloc[-1]
-                    first_col, last_col = st.columns(2)
-                    with first_col:
-                        metric(
-                            "BEST FINISHER AMONG SELECTED",
-                            str(first_finisher["Driver"]),
-                            f"Overall P{int(first_finisher['Overall position'])} · {first_finisher['Driver name']}",
-                        )
-                    with last_col:
-                        metric(
-                            "LAST FINISHER AMONG SELECTED",
-                            str(last_finisher["Driver"]),
-                            f"Overall P{int(last_finisher['Overall position'])} · {last_finisher['Driver name']}",
-                        )
-                    finishing_table = finishing_table.sort_values(
-                        "Overall position", na_position="last"
-                    )
-                    finishing_table["Overall position"] = finishing_table[
-                        "Overall position"
-                    ].apply(
-                        lambda value: f"P{int(value)}" if pd.notna(value) else "—"
-                    )
-                    st.dataframe(
-                        finishing_table, hide_index=True, use_container_width=True
-                    )
-                    st.caption(
-                        "First and last refer to the best and worst official positions among the selected drivers, "
-                        "not fastest and slowest lap times. Drivers without an official position are listed separately."
-                    )
-                else:
-                    st.warning("The session result feed did not provide numeric finishing positions for the selected drivers.")
-                    st.dataframe(finishing_table, hide_index=True, use_container_width=True)
-            else:
-                st.info("Official finishing classification is not available for this session.")
-
-            successful_drivers = [
-                driver for driver in selected_replay_drivers
-                if driver in replay_data and isinstance(replay_data[driver], pd.DataFrame)
-                and len(replay_data[driver]) >= 2
-            ]
-            failed_drivers = [
-                {"Driver": driver, "Reason": reason}
-                for driver, reason in replay_errors.items()
-            ]
-            if failed_drivers:
-                with st.expander("Drivers without usable position samples"):
-                    st.dataframe(pd.DataFrame(failed_drivers), hide_index=True, use_container_width=True)
-
-            if successful_drivers:
-                frame_count = min(
-                    100,
-                    min(len(replay_data[driver]) for driver in successful_drivers),
-                )
-                sampled_by_driver = {}
-                for replay_driver in successful_drivers:
-                    locations = replay_data[replay_driver].sort_values("date").reset_index(drop=True)
-                    indices = np.linspace(0, len(locations) - 1, frame_count).round().astype(int)
-                    sampled_by_driver[replay_driver] = (
-                        locations.iloc[indices].drop_duplicates(subset=["date"]).reset_index(drop=True)
+                    if pd.notna(position):
+                        ranked.append((int(position), replay_driver))
+                ranked.sort()
+                if ranked:
+                    finish_caption = "SELECTED FINISH ORDER  ·  " + "   /   ".join(
+                        f"P{position} {driver}" for position, driver in ranked
                     )
 
-                # Keep a consistent number of frames for all markers.
-                frame_count = min(len(data) for data in sampled_by_driver.values())
-                for replay_driver in successful_drivers:
-                    sampled_by_driver[replay_driver] = sampled_by_driver[replay_driver].iloc[:frame_count]
+        # The background circuit image replaces the separate st.image block.
+        # If no image URL exists, the same plot area uses a dark canvas.
+        image_layers = []
+        if circuit_image:
+            image_layers.append(dict(
+                source=circuit_image,
+                xref="x",
+                yref="y",
+                x=0,
+                y=1,
+                sizex=1,
+                sizey=1,
+                sizing="stretch",
+                opacity=1,
+                layer="below",
+            ))
 
-                reference_driver = successful_drivers[0]
-                reference_path = replay_data[reference_driver].sort_values("date")
-                figure_data = [
-                    go.Scatter(
-                        x=reference_path["x"],
-                        y=reference_path["y"],
-                        mode="lines",
-                        name="Circuit path",
-                        line=dict(color="#566174", width=3),
-                        hoverinfo="skip",
-                    )
-                ]
-
-                for replay_driver in successful_drivers:
-                    info = lap_info[replay_driver]
-                    first_point = sampled_by_driver[replay_driver].iloc[0]
-                    figure_data.append(
-                        go.Scatter(
-                            x=[first_point["x"]],
-                            y=[first_point["y"]],
-                            mode="markers+text",
-                            name=f"{replay_driver} · {info['name']}",
-                            text=[f"🏎️ {replay_driver}"],
-                            textposition="top center",
-                            textfont=dict(color="#FFFFFF", size=12),
-                            marker=dict(
-                                color=info["colour"],
-                                size=17,
-                                line=dict(color="#FFFFFF", width=2),
-                            ),
-                            customdata=[[first_point["date"].isoformat()]],
-                            hovertemplate=(
-                                f"<b>{replay_driver} · {info['name']}</b><br>"
-                                "Recorded position<br>%{customdata[0]}<extra></extra>"
-                            ),
-                        )
-                    )
-
-                frames = []
-                for frame_index in range(frame_count):
-                    progress_pct = 100.0 * frame_index / max(1, frame_count - 1)
-                    frame_updates = []
-                    trace_indices = []
-                    for driver_index, replay_driver in enumerate(successful_drivers):
-                        point = sampled_by_driver[replay_driver].iloc[frame_index]
-                        frame_updates.append(
-                            go.Scatter(
-                                x=[point["x"]],
-                                y=[point["y"]],
-                                text=[f"🏎️ {replay_driver}"],
-                                customdata=[[point["date"].isoformat()]],
-                            )
-                        )
-                        trace_indices.append(driver_index + 1)
-                    frames.append(
-                        go.Frame(
-                            name=str(frame_index),
-                            data=frame_updates,
-                            traces=trace_indices,
-                            layout=go.Layout(
-                                title=f"Four-driver replay · {progress_pct:.0f}% lap progress"
-                            ),
-                        )
-                    )
-
-                slider_steps = [
+        replay_fig.frames = frames
+        replay_fig.update_layout(
+            template="plotly_dark",
+            paper_bgcolor="#050A11",
+            plot_bgcolor="#050A11",
+            height=430,
+            margin=dict(l=2, r=2, t=26, b=8),
+            showlegend=False,
+            images=image_layers,
+            title=(
+                "TRACK REPLAY · RECORDED CAR POSITIONS"
+                if successful_drivers else "SELECT DRIVERS · LOAD REPLAY"
+            ),
+            xaxis=dict(
+                range=[0, 1],
+                visible=False,
+                showgrid=False,
+                zeroline=False,
+                fixedrange=True,
+                constrain="domain",
+            ),
+            yaxis=dict(
+                range=[0, 1],
+                visible=False,
+                showgrid=False,
+                zeroline=False,
+                fixedrange=True,
+                constrain="domain",
+            ),
+            updatemenus=[{
+                "type": "buttons",
+                "direction": "left",
+                "x": 0.02,
+                "y": 1.08,
+                "showactive": False,
+                "buttons": [
+                    {
+                        "label": "▶ PLAY",
+                        "method": "animate",
+                        "args": [
+                            None,
+                            {
+                                "frame": {"duration": 60, "redraw": True},
+                                "fromcurrent": True,
+                                "transition": {"duration": 0},
+                                "mode": "immediate",
+                            },
+                        ],
+                    },
+                    {
+                        "label": "Ⅱ PAUSE",
+                        "method": "animate",
+                        "args": [
+                            [None],
+                            {
+                                "frame": {"duration": 0, "redraw": False},
+                                "mode": "immediate",
+                                "transition": {"duration": 0},
+                            },
+                        ],
+                    },
+                ],
+            }] if frames else [],
+            sliders=[{
+                "active": 0,
+                "x": 0.12,
+                "y": -0.035,
+                "len": 0.86,
+                "currentvalue": {"prefix": "LAP PROGRESS  "},
+                "steps": [
                     {
                         "args": [
                             [str(i)],
@@ -991,92 +1021,55 @@ def render_race_replay():
                                 "transition": {"duration": 0},
                             },
                         ],
-                        "label": f"{100 * i / max(1, frame_count - 1):.0f}%",
+                        "label": f"{100 * i / max(1, len(frames) - 1):.0f}%",
                         "method": "animate",
                     }
-                    for i in range(frame_count)
+                    for i in range(len(frames))
+                ],
+            }] if frames else [],
+            annotations=(
+                [] if successful_drivers else [
+                    dict(
+                        text="CIRCUIT MAP · SELECT DRIVERS AND LOAD CARS",
+                        x=0.5,
+                        y=0.5,
+                        xref="paper",
+                        yref="paper",
+                        showarrow=False,
+                        font=dict(color="#9AAABD", size=11),
+                        bgcolor="rgba(5,10,17,0.72)",
+                        bordercolor="#334454",
+                        borderpad=7,
+                    )
                 ]
-                replay_fig = go.Figure(data=figure_data, frames=frames)
-                replay_fig.update_layout(
-                    template="plotly_dark",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="#0E131D",
-                    title="Selected drivers · recorded fastest-lap positions",
-                    yaxis_scaleanchor="x",
-                    height=500,
-                    xaxis_title="Circuit X coordinate",
-                    yaxis_title="Circuit Y coordinate",
-                    margin=dict(l=10, r=10, t=70, b=30),
-                    showlegend=True,
-                    legend=dict(orientation="h", y=-0.12),
-                    updatemenus=[{
-                        "type": "buttons",
-                        "direction": "left",
-                        "x": 0.02,
-                        "y": 1.13,
-                        "showactive": False,
-                        "buttons": [
-                            {
-                                "label": "▶ Play",
-                                "method": "animate",
-                                "args": [
-                                    None,
-                                    {
-                                        "frame": {"duration": 55, "redraw": True},
-                                        "fromcurrent": True,
-                                        "transition": {"duration": 0},
-                                        "mode": "immediate",
-                                    },
-                                ],
-                            },
-                            {
-                                "label": "Ⅱ Pause",
-                                "method": "animate",
-                                "args": [
-                                    [None],
-                                    {
-                                        "frame": {"duration": 0, "redraw": False},
-                                        "mode": "immediate",
-                                        "transition": {"duration": 0},
-                                    },
-                                ],
-                            },
-                        ],
-                    }],
-                    sliders=[{
-                        "active": 0,
-                        "x": 0.12,
-                        "y": -0.08,
-                        "len": 0.86,
-                        "currentvalue": {"prefix": "Normalised lap progress: "},
-                        "steps": slider_steps,
-                    }],
-                )
-                st.plotly_chart(replay_fig, use_container_width=True)
+            ),
+        )
+        st.plotly_chart(
+            replay_fig,
+            use_container_width=True,
+            config={"displayModeBar": False, "scrollZoom": False},
+        )
 
-                lap_summary = []
-                for replay_driver in successful_drivers:
-                    info = lap_info[replay_driver]
-                    lap_summary.append({
-                        "Driver": replay_driver,
-                        "Driver name": info["name"],
-                        "Lap replayed": info["lap_number"],
-                        "Fastest lap time": f"{info['lap_time']:.3f} s",
-                        "Recorded position samples": info["samples"],
-                    })
-                st.markdown("### Laps used in replay")
+        if finish_caption:
+            st.caption(finish_caption)
+        if loaded_key == current_replay_key and replay_errors:
+            with st.expander("Position data unavailable for some selected drivers"):
                 st.dataframe(
-                    pd.DataFrame(lap_summary), hide_index=True, use_container_width=True
+                    pd.DataFrame([
+                        {"Driver": driver, "Reason": reason}
+                        for driver, reason in replay_errors.items()
+                    ]),
+                    hide_index=True,
+                    use_container_width=True,
                 )
-                st.caption(
-                    "Each car follows its own fastest completed lap. The markers are synchronised by normalised lap progress, "
-                    "not by a shared race clock. Official race positions above are taken from the session-result feed."
-                )
-            else:
-                st.warning("No usable location samples were returned for the selected drivers.")
+        elif loaded_key != current_replay_key:
+            st.caption(
+                "Select up to four drivers and press LOAD CARS. "
+                "The animation follows each driver's fastest recorded lap."
+            )
     else:
         st.markdown("### Fastest-lap track replay")
-        st.caption("Select a driver and inspect the fastest available telemetry lap. This module uses sampled FastF1 position data.")
+        st.caption("Pre-2023 sessions use FastF1 telemetry where the archive provides it.")
         replay_drivers = st.multiselect(
             "Drivers in replay", drivers, default=drivers[:min(2, len(drivers))],
             max_selections=3, key="replay_drivers"
@@ -1240,16 +1233,7 @@ with tab_dashboard:
                 unsafe_allow_html=True,
             )
             circuit_image = getattr(session, "circuit_image", None)
-            if circuit_image:
-                st.image(circuit_image, use_container_width=True)
-                st.caption("Circuit layout image supplied by OpenF1 meeting data.")
-            else:
-                st.info("A circuit layout image was not supplied for this event.")
-            st.markdown(
-                '<div class="panel-heading">MULTI-DRIVER RACE REPLAY</div>',
-                unsafe_allow_html=True,
-            )
-            render_race_replay()
+            render_race_replay(circuit_image)
             st.markdown(
                 f'<div style="display:flex;justify-content:space-between;border-top:1px solid #2D3B49;padding-top:9px;'
                 f'font-size:.62rem;letter-spacing:1.3px;color:#8C9EAE">'
