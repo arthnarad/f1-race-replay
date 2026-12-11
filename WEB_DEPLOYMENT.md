@@ -7,8 +7,8 @@ A web dashboard extension for the original [F1 Race Replay](https://github.com/I
 - Season, Grand Prix and session selection
 - Three-panel race-control dashboard inspired by professional motorsport timing displays, with session KPIs, official classification, circuit layout, pace comparison, lap-time trends, sector analysis, track conditions and tyre mix
 - OpenF1 historical-data support for 2023 onwards; FastF1 for earlier sessions
-- Four-driver animated lap replay: choose up to four drivers; team-coloured, driver-labelled markers move through their recorded fastest laps with Play/Pause controls and a progress timeline
-- Selected-driver finish-order panel showing the best and last official classification positions among the chosen drivers
+- Race Dashboard includes the multi-driver replay in its centre circuit panel; choose up to four drivers and animate team-coloured, driver-labelled markers through their recorded fastest laps with Play/Pause controls and a progress timeline
+- Selected-driver finish-order panel showing the best and last official classification positions among the chosen drivers, embedded alongside the dashboard replay
 - Lap timing, sector splits, checkpoint speeds and circuit image
 - Lap-time progression, classification and sector comparisons
 - Driver comparison using lap times, sector times and OpenF1 intermediate/speed-trap checkpoints
