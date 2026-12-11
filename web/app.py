@@ -555,6 +555,16 @@ st.markdown(f'<div class="section-kicker">{year} season / round {round_no:02d}</
 st.subheader(f"{event_row.get('EventName', 'Grand Prix')}  ·  {session_code}")
 if load_clicked:
     st.session_state.pop("openf1_telemetry_error", None)
+    for state_key in [
+        "car_position_replay_loaded",
+        "car_position_replay_key",
+        "car_position_replay_data",
+        "multi_replay_loaded_key",
+        "multi_replay_data",
+        "multi_replay_lap_info",
+        "multi_replay_errors",
+    ]:
+        st.session_state.pop(state_key, None)
     st.session_state["lap_replay_enabled"] = False
     st.session_state["driver_comparison_enabled"] = False
     st.session_state["engineering_data_enabled"] = False
@@ -648,13 +658,14 @@ except fastf1.exceptions.DataNotLoadedError:
     weather = pd.DataFrame()
 avg_temp = f"{weather['AirTemp'].mean():.1f}°C" if not weather.empty and "AirTemp" in weather else "—"
 
-m1,m2,m3,m4 = st.columns(4)
-with m1: metric("FASTEST LAP", fmt_time(fastest_lap), str(fastest_driver))
-with m2: metric("DRIVERS", str(len(drivers)), "With recorded lap data")
-with m3: metric("LAPS", str(total_laps), "Maximum recorded lap number")
-with m4: metric("MEAN AIR TEMP", avg_temp, date_text)
-
-tab_replay, tab_overview, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs(["LAP REPLAY", "RACE OVERVIEW", "TELEMETRY LAB", "TYRE STRATEGY", "ENGINEERING", "RAW DATA"])
+tab_dashboard, tab_replay, tab_telemetry, tab_tyre, tab_engineering, tab_data = st.tabs([
+    "01 · RACE DASHBOARD",
+    "02 · RACE REPLAY",
+    "03 · DRIVER COMPARISON",
+    "04 · VEHICLE DYNAMICS",
+    "05 · TYRE & STRATEGY",
+    "06 · SESSION DATA",
+])
 
 with tab_replay:
     if getattr(session, "_racelab_provider", "") == "OpenF1":
@@ -1111,41 +1122,216 @@ with tab_replay:
             else:
                 st.info("Track-position telemetry is unavailable for the selected drivers in this session.")
 
-with tab_overview:
-    if not getattr(session, "_racelab_telemetry_available", True):
-        st.warning("Timing data loaded, but telemetry was unavailable for this session. Telemetry and vehicle-dynamics tabs may be limited.")
+with tab_dashboard:
+    st.markdown("### Session performance overview")
+    st.caption(
+        "A consolidated view of the selected session: classification, pace, sector performance "
+        "and the completeness of the underlying data."
+    )
+
+    # Session-level summary metrics.
+    classified_results = results.copy()
+    if not classified_results.empty and "Position" in classified_results:
+        classified_results["Position"] = pd.to_numeric(
+            classified_results["Position"], errors="coerce"
+        )
+        classified_results = classified_results.sort_values("Position")
+        classified_results = classified_results.dropna(subset=["Position"])
+    winner_label = (
+        str(classified_results.iloc[0].get("Abbreviation", "—"))
+        if not classified_results.empty else "—"
+    )
+    winner_name = (
+        str(classified_results.iloc[0].get("FullName", winner_label))
+        if not classified_results.empty else "Classification unavailable"
+    )
+    speed_values = (
+        pd.to_numeric(laps["SpeedTrap"], errors="coerce").dropna()
+        if "SpeedTrap" in laps else pd.Series(dtype=float)
+    )
+    peak_speed = f"{speed_values.max():.0f} km/h" if not speed_values.empty else "—"
+    track_temp = (
+        f"{weather['TrackTemp'].mean():.1f}°C"
+        if not weather.empty and "TrackTemp" in weather else "—"
+    )
+
+    d1,d2,d3,d4,d5 = st.columns(5)
+    with d1: metric("FASTEST LAP", fmt_time(fastest_lap), str(fastest_driver))
+    with d2: metric("SESSION WINNER", winner_label, winner_name)
+    with d3: metric("DRIVERS", str(len(drivers)), "With recorded lap data")
+    with d4: metric("PEAK SPEED TRAP", peak_speed, "Highest recorded checkpoint")
+    with d5: metric("TRACK TEMPERATURE", track_temp, date_text)
+
+    st.divider()
     left,right = st.columns([1.45,1])
     with left:
         st.markdown("### Lap-time progression")
         plot_data = laps.dropna(subset=["LapTimeSeconds"]).copy()
         if not plot_data.empty:
-            fig = px.line(plot_data, x="LapNumber", y="LapTimeSeconds", color="Driver", markers=False,
-                          hover_data=["Compound"] if "Compound" in plot_data else None,
-                          labels={"LapNumber":"Lap","LapTimeSeconds":"Lap time (s)"},
-                          color_discrete_sequence=px.colors.qualitative.Bold)
-            fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D",
-                              height=390, margin=dict(l=10,r=10,t=20,b=10), legend_title="Driver",
-                              xaxis=dict(gridcolor="#252D3B"), yaxis=dict(gridcolor="#252D3B"))
+            fig = px.line(
+                plot_data,
+                x="LapNumber",
+                y="LapTimeSeconds",
+                color="Driver",
+                markers=False,
+                hover_data=["Compound"] if "Compound" in plot_data else None,
+                labels={"LapNumber":"Lap","LapTimeSeconds":"Lap time (s)"},
+                color_discrete_sequence=px.colors.qualitative.Bold,
+            )
+            fig.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="#0E131D",
+                height=400,
+                margin=dict(l=10,r=10,t=20,b=10),
+                legend_title="Driver",
+                xaxis=dict(gridcolor="#252D3B"),
+                yaxis=dict(gridcolor="#252D3B"),
+            )
             st.plotly_chart(fig, use_container_width=True)
-    with right:
-        st.markdown("### Classification snapshot")
-        if not results.empty and "Abbreviation" in results:
-            cols = [c for c in ["Position","Abbreviation","TeamName","Points","Status"] if c in results]
-            st.dataframe(results[cols].sort_values("Position") if "Position" in cols else results[cols],
-                         hide_index=True, use_container_width=True, height=390)
         else:
-            best = laps.sort_values("LapTime").drop_duplicates("Driver").head(20)
-            st.dataframe(best[["Driver","LapTime"]], hide_index=True, use_container_width=True)
+            st.info("Lap-time progression is unavailable for this session.")
+
+    with right:
+        st.markdown("### Official classification")
+        if not classified_results.empty and "Abbreviation" in classified_results:
+            cols = [
+                c for c in
+                ["Position","Abbreviation","TeamName","Points","Status"]
+                if c in classified_results
+            ]
+            st.dataframe(
+                classified_results[cols],
+                hide_index=True,
+                use_container_width=True,
+                height=400,
+            )
+        else:
+            st.info("An official classification was not returned for this session.")
+
+    st.divider()
     st.markdown("### Sector performance")
-    sector_cols = [c for c in ["Sector1TimeSeconds","Sector2TimeSeconds","Sector3TimeSeconds"] if c in laps]
-    sector_data = laps.dropna(subset=sector_cols, how="all").groupby("Driver")[sector_cols].min().reset_index()
+    sector_cols = [
+        c for c in
+        ["Sector1TimeSeconds","Sector2TimeSeconds","Sector3TimeSeconds"]
+        if c in laps
+    ]
+    sector_data = (
+        laps.dropna(subset=sector_cols, how="all")
+        .groupby("Driver")[sector_cols]
+        .min()
+        .reset_index()
+        if sector_cols else pd.DataFrame()
+    )
     if not sector_data.empty:
-        sector_long = sector_data.melt("Driver", var_name="Sector", value_name="Fastest time (s)")
-        fig = px.bar(sector_long, x="Driver", y="Fastest time (s)", color="Sector", barmode="group",
-                     color_discrete_sequence=["#E10600","#FF8700","#00A1E8"])
-        fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0E131D", height=330,
-                          margin=dict(l=10,r=10,t=20,b=10))
+        sector_long = sector_data.melt(
+            "Driver",
+            var_name="Sector",
+            value_name="Fastest time (s)",
+        )
+        sector_long["Sector"] = sector_long["Sector"].replace({
+            "Sector1TimeSeconds":"Sector 1",
+            "Sector2TimeSeconds":"Sector 2",
+            "Sector3TimeSeconds":"Sector 3",
+        })
+        fig = px.bar(
+            sector_long,
+            x="Driver",
+            y="Fastest time (s)",
+            color="Sector",
+            barmode="group",
+            color_discrete_sequence=["#E10600","#FF8700","#00A1E8"],
+        )
+        fig.update_layout(
+            template="plotly_dark",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="#0E131D",
+            height=360,
+            margin=dict(l=10,r=10,t=25,b=10),
+        )
         st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.info("Sector timing is not available for this session.")
+
+    st.divider()
+    pace_col, coverage_col = st.columns([1.3,1])
+    with pace_col:
+        st.markdown("### Driver pace leaderboard")
+        best_per_driver = (
+            laps.dropna(subset=["LapTimeSeconds"])
+            .sort_values("LapTimeSeconds")
+            .drop_duplicates("Driver")
+            [["Driver","LapTimeSeconds"]]
+            .copy()
+        )
+        if not best_per_driver.empty:
+            best_per_driver["Delta to fastest (s)"] = (
+                best_per_driver["LapTimeSeconds"] - best_per_driver["LapTimeSeconds"].min()
+            )
+            best_per_driver["Best lap (s)"] = best_per_driver["LapTimeSeconds"]
+            best_per_driver = best_per_driver.head(10).sort_values(
+                "Best lap (s)", ascending=True
+            )
+            fig = px.bar(
+                best_per_driver,
+                x="Best lap (s)",
+                y="Driver",
+                orientation="h",
+                color="Delta to fastest (s)",
+                text="Best lap (s)",
+                color_continuous_scale=["#E10600","#FF8700","#384253"],
+                title="Fastest recorded lap per driver · top 10",
+            )
+            fig.update_traces(texttemplate="%{text:.3f}s", textposition="outside")
+            fig.update_layout(
+                template="plotly_dark",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="#0E131D",
+                height=390,
+                yaxis=dict(autorange="reversed"),
+                margin=dict(l=10,r=30,t=45,b=10),
+                coloraxis_colorbar_title="Gap (s)",
+            )
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("No completed lap times are available for ranking.")
+
+    with coverage_col:
+        st.markdown("### Data completeness")
+        coverage_rows = []
+        coverage_fields = [
+            ("Lap times", "LapTime"),
+            ("Sector 1", "Sector1Time"),
+            ("Sector 2", "Sector2Time"),
+            ("Sector 3", "Sector3Time"),
+            ("Tyre compound", "Compound"),
+            ("Speed trap", "SpeedTrap"),
+        ]
+        total_rows = max(1, len(laps))
+        for label, column in coverage_fields:
+            if column in laps:
+                available_count = int(laps[column].notna().sum())
+                coverage_rows.append({
+                    "Data field": label,
+                    "Available": f"{available_count:,} / {len(laps):,}",
+                    "Coverage": available_count / total_rows,
+                })
+        if coverage_rows:
+            coverage_frame = pd.DataFrame(coverage_rows)
+            for _, row in coverage_frame.iterrows():
+                st.markdown(
+                    f"**{row['Data field']}** · {row['Available']} "
+                    f"({row['Coverage']:.0%})"
+                )
+                st.progress(float(row["Coverage"]))
+        else:
+            st.info("Data coverage details are unavailable.")
+
+    st.caption(
+        f"Data source: {getattr(session, 'provider', 'FastF1')} · "
+        f"{len(laps):,} lap records received. Values are limited to fields supplied "
+        "by the selected session data provider."
+    )
 
 with tab_telemetry:
     if getattr(session, "_racelab_provider", "") == "OpenF1":
