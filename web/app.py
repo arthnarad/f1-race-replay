@@ -971,6 +971,14 @@ def render_openf1_race_replay():
         except (TypeError, ValueError):
             return str(value)
 
+    def format_interval(value):
+        if value is None or pd.isna(value):
+            return "—"
+        try:
+            return f"+{float(value):.1f}s"
+        except (TypeError, ValueError):
+            return str(value)
+
     # Build an event feed that can be checked independently of the animation.
     event_rows = []
     for _, event in race_control.iterrows():
@@ -1040,7 +1048,9 @@ def render_openf1_race_replay():
             if position_row is not None and pd.notna(position_row.get("position")) else None
         )
         gap_value = interval_row.get("gap_to_leader") if interval_row is not None else None
+        interval_value = interval_row.get("interval") if interval_row is not None else None
         gap_label = format_gap(gap_value, position_value)
+        interval_label = format_interval(interval_value)
         label = f"{driver} · P{position_value if position_value else '—'} · {gap_label}"
         current_lap = "—"
         lap_stream = lap_streams.get(driver)
@@ -1066,6 +1076,7 @@ def render_openf1_race_replay():
                 driver_names.get(driver, driver),
                 position_value if position_value is not None else "—",
                 gap_label,
+                interval_label,
                 current_lap,
                 format_clock(first_timestamp_ns),
             ]],
@@ -1073,8 +1084,9 @@ def render_openf1_race_replay():
                 "<b>%{customdata[0]} · " + driver + "</b><br>"
                 "Position: P%{customdata[1]}<br>"
                 "Gap to leader: %{customdata[2]}<br>"
-                "Lap: %{customdata[3]}<br>"
-                "Race clock: %{customdata[4]}<extra></extra>"
+                "Gap to car ahead: %{customdata[3]}<br>"
+                "Lap: %{customdata[4]}<br>"
+                "Race clock: %{customdata[5]}<extra></extra>"
             ),
         ))
         driver_trace_indices.append(driver_index + 2)
@@ -1123,7 +1135,7 @@ def render_openf1_race_replay():
                 if interval_row is not None else None
             )
             gap_label = format_gap(gap_value, position_value)
-            interval_label = format_gap(interval_value, position_value)
+            interval_label = format_interval(interval_value)
 
             lap_number = "—"
             lap_stream = lap_streams.get(driver)
