@@ -88,18 +88,19 @@ Lap records are grouped by driver, stint and compound. The application reports s
 ## 9. Limitations
 
 - OpenF1 is an independent, unofficial API. Its free historical coverage begins in 2023 and is subject to documented limits of 3 requests per second and 30 requests per minute; F1 RaceLab reserves headroom below that published limit.
-- OpenF1's lap endpoint provides intermediate and speed-trap checkpoint speeds, not continuous car telemetry. The public dashboard avoids the failing high-frequency `car_data` endpoint; the separate `location` endpoint is requested only for one selected driver's chosen lap to animate approximate recorded positions.
+- OpenF1's lap endpoint provides intermediate and speed-trap checkpoint speeds, not continuous car telemetry. The public dashboard avoids the failing high-frequency `car_data` endpoint. For race replay, it requests session-wide `location` samples for up to four selected drivers and aligns their approximate positions to a shared UTC timeline.
 - FastF1 access to pre-2023 archive data requires an active F1 TV Access, Pro or Premium subscription.
 - Data availability and fields vary by season and session.
 - OpenF1 track-location samples are approximate and sampled at about 3.7 Hz; they do not provide precise GPS or lateral-position information.
-- The comparative lap replay uses separate fastest laps and normalised distance; it does not reconstruct simultaneous race positions or race-control events.
+- Race replay is limited to four user-selected drivers, not the complete 20-car field. Playback uses a capped frame count and is accelerated; frames may skip several seconds.
+- The displayed elapsed clock starts at the earliest recorded location sample among selected drivers, not necessarily the official lights-out timestamp.
+- Position and interval feeds are sparse snapshots; lap-start timestamps are approximate. Overtake events may include position changes resulting from pit stops or penalties and may be incomplete.
 - Derived acceleration is sensitive to sampling and measurement noise.
 - Tyre comparisons are descriptive and do not establish causation.
 - This is an educational, unofficial project and is not affiliated with Formula 1 or its teams.
 
 ## 10. Future scope
 
-- Full race-time-synchronised car position replay, where consistent position data is available.
 - Sector-based braking-point and corner-entry comparisons if a reliable high-frequency telemetry source is available.
 - Regression-based tyre performance analysis with controls for confounding variables.
 - Pit-stop timing and undercut/overcut strategy analysis.
