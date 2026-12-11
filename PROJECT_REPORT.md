@@ -39,10 +39,11 @@ To develop a web application for exploring Formula 1 session performance and dem
 
 1. **Data retrieval:** The selected season, event and session are routed to OpenF1 for seasons from 2023 onwards, and to FastF1 for earlier seasons.
 2. **Data loading:** For OpenF1, session and driver identifiers are used to retrieve lap timing, sector times, results, stints, weather and telemetry. For pre-2023 FastF1 requests, archive access may require F1 TV authentication. Missing lap data is checked before downstream analysis.
-3. **Processing:** Pandas filters driver laps and calculates lap/sector metrics. NumPy is used for numerical operations. OpenF1 requests are cached, spaced and kept within a conservative rolling-minute request budget; car telemetry is fetched only when a user requests a replay or engineering comparison.
+3. **Processing:** Pandas filters driver laps and calculates lap/sector metrics. NumPy is used for numerical operations. OpenF1 requests are cached, spaced and kept within a conservative rolling-minute request budget. Replay locations, positions, intervals and event feeds are fetched only when a user requests the race replay.
 4. **Engineering calculation:** Speed is converted from km/h to m/s. Longitudinal acceleration is estimated using a finite difference.
-5. **Visualisation:** Plotly renders timing, telemetry, tyre, track and engineering plots.
-6. **Presentation/export:** Streamlit presents the analysis and offers a CSV export of filtered lap data.
+5. **Race replay synchronisation:** Up to four selected drivers' location streams are aligned on a common UTC timeline. For each frame, the latest location sample at or before the shared timestamp is used. Position and interval snapshots are aligned using as-of timestamps; race-control, overtake and pit events are attached to the replay clock.
+6. **Visualisation:** Plotly renders the shared-clock replay, timing, telemetry, tyre, track and engineering plots.
+7. **Presentation/export:** Streamlit presents the analysis and offers a CSV export of filtered lap data.
 
 ## 7. Engineering methodology
 
@@ -78,7 +79,7 @@ Lap records are grouped by driver, stint and compound. The application reports s
 
 ## 8. Main application modules
 
-- **Race Dashboard:** Three-panel motorsport control interface with winner spotlight and classification at left; event/circuit and multi-driver replay in the centre; lap-time chart, sector analysis, weather and tyre mix at right. The centre panel draws the circuit outline from recorded OpenF1 X/Y location samples and overlays up to four team-coloured, driver-labelled markers using the same raw coordinate system, with Play/Pause controls and selected-driver finishing order. Equal X/Y axis scaling preserves circuit geometry. The static circuit thumbnail is shown only before recorded position data is loaded; the position-derived animated map replaces it in the same footprint. Replay controls are integrated into the dashboard rather than a separate tab. The cars are synchronised by normalised lap progress, not a shared race clock. Displayed readings remain limited to the selected provider's actual data.
+- **Race Dashboard:** Three-panel motorsport control interface with winner spotlight and classification at left; event/circuit and multi-driver replay in the centre; lap-time chart, sector analysis, weather and tyre mix at right. The centre panel draws the circuit outline from recorded OpenF1 X/Y location samples and overlays up to four team-coloured, driver-labelled markers using the same raw coordinate system. The selected cars are synchronised by a shared UTC race clock, with position, gap, lap and event data attached to each timestamp. Play/Pause controls and a race-clock timeline are integrated into the dashboard rather than a separate tab. Replay is a historical reconstruction, not a live broadcast feed; it is limited to the selected drivers and uses approximate sampled position data.
 - **Driver Comparison:** Lap-time, sector-time, intermediate-speed and speed-trap comparisons. Continuous speed/throttle/brake/gear traces are available only for FastF1 sessions where authenticated telemetry can be loaded.
 - **Tyre Strategy:** Compound and stint summaries with lap-time scatter plots.
 - **Engineering:** FastF1 telemetry-derived vehicle-dynamics views where continuous authenticated telemetry is available; OpenF1 mode uses lap-level performance indicators and checkpoint speeds.
